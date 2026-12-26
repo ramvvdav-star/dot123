@@ -1,0 +1,753 @@
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  Award,
+  Banknote,
+  BarChart3,
+  BellRing,
+  BookOpen,
+  Boxes,
+  Briefcase,
+  Building2,
+  Bus,
+  Calendar,
+  CalendarClock,
+  CreditCard,
+  Database,
+  FileBadge2,
+  FolderLock,
+  History,
+  LayoutDashboard,
+  Radio,
+  ReceiptIndianRupee,
+  RotateCcw,
+  ShieldAlert,
+  UserCog,
+  UserPlus,
+} from 'lucide-react';
+import { AccountingWorkspace } from '../../components/accounting/AccountingWorkspace';
+import { AdmissionManagementModule } from '../../components/erp/AdmissionManagementModule';
+import { AnalyticsDashboardModule } from '../../components/erp/AnalyticsDashboardModule';
+import { BackupRestoreCleanupModule } from '../../components/erp/BackupRestoreCleanupModule';
+import { CertificateDocumentModule } from '../../components/erp/CertificateDocumentModule';
+import { DocumentManagementModule } from '../../components/erp/DocumentManagementModule';
+import { ErpHardeningPanel } from '../../components/erp/ErpHardeningPanel';
+import { ExaminationManagementModule } from '../../components/erp/ExaminationManagementModule';
+import { ExpenseManagementModule } from '../../components/erp/ExpenseManagementModule';
+import { HrManagementModule } from '../../components/erp/HrManagementModule';
+import { InventoryManagementModule } from '../../components/erp/InventoryManagementModule';
+import { LibraryManagementModule } from '../../components/erp/LibraryManagementModule';
+import { NotificationManagerModule } from '../../components/erp/NotificationManagerModule';
+import { PayrollManagementModule } from '../../components/erp/PayrollManagementModule';
+import { PtmAndComplaintsModule } from '../../components/erp/PtmAndComplaintsModule';
+import { RfidManagementModule } from '../../components/erp/RfidManagementModule';
+import { AuditLogViewerModule } from '../../components/erp/AuditLogViewerModule';
+import { SchoolCalendarModule } from '../../components/erp/SchoolCalendarModule';
+import { SchoolManagementModule } from '../../components/erp/SchoolManagementModule';
+import { StudentProfileModal } from '../../components/erp/StudentProfileModal';
+import { SystemOperationsMonitor } from '../../components/erp/SystemOperationsMonitor';
+import { TeacherAllocationMatrix } from '../../components/erp/TeacherAllocationMatrix';
+import { TimetableGeneratorModule } from '../../components/erp/TimetableGeneratorModule';
+import { TransportManagementModule } from '../../components/erp/TransportManagementModule';
+import { UnifiedAdmissionWizard } from '../../components/erp/UnifiedAdmissionWizard';
+import { UserManagementModule } from '../../components/erp/UserManagementModule';
+import { ConfirmModal } from '../../components/MotionPrimitives';
+import { SeoHead } from '../../components/SeoHead';
+import { useAuth } from '../../context/AuthContext';
+import { useSchoolData } from '../../context/SchoolDataContext';
+import { PortalLayout, type PortalNavGroup } from '../../layouts/PortalLayout';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { formatINR } from '../../services/accountingEngine';
+import { getProfileRoute } from '../../services/rbacEngine';
+import type { PrincipalPermissions, RolePermissionRule } from '../../types/school';
+
+type SuperAdminTab =
+  | 'overview'
+  | 'analytics'
+  | 'school_management'
+  | 'user_management'
+  | 'expenses'
+  | 'payroll'
+  | 'accounting'
+  | 'exams'
+  | 'notifications'
+  | 'timetable'
+  | 'teacher_allocation'
+  | 'inventory'
+  | 'library'
+  | 'documents'
+  | 'calendar'
+  | 'admissions'
+  | 'unified_admission'
+  | 'hr'
+  | 'rfid'
+  | 'transport'
+  | 'certificates'
+  | 'ptm_complaints'
+  | 'erp_workflows'
+  | 'audit_logs'
+  | 'ops_health'
+  | 'backup_storage'
+  | 'security';
+
+export const SuperAdminPortalPage: React.FC = () => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const {
+    data,
+    updatePrincipalPermissions,
+    updateRolePermissionRule,
+    resetDemoWorkspace,
+  } = useSchoolData();
+
+  const [activeTab, setActiveTabState] = useState<SuperAdminTab>(() => {
+    try {
+      return (sessionStorage.getItem('ris_tab_super_admin') as SuperAdminTab) || 'overview';
+    } catch {
+      return 'overview';
+    }
+  });
+  const setActiveTab = (tab: SuperAdminTab) => {
+    setActiveTabState(tab);
+    try {
+      sessionStorage.setItem('ris_tab_super_admin', tab);
+    } catch {
+      // ignore storage errors
+    }
+  };
+  const [toast, setToast] = useState<string | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [profileStudentId, setProfileStudentId] = useState<string | null>(null);
+
+  const actorId = user?.id || 'super-admin-1';
+  const actorName = user?.fullName || 'Super Admin';
+  const actorEmail = user?.email || 'superadmin@royalinternationalschooldelhi.in';
+  const actorRole = user?.role || 'super_admin';
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const kpis = useMemo(() => {
+    const onlineDevices = data.rfidDevices.filter((d) => d.connection_status === 'Online').length;
+    const offlineDevices = data.rfidDevices.filter((d) => d.connection_status !== 'Online').length;
+    const rfidErrorLogs = data.rfidDeviceLogs.filter(
+      (l) => l.level === 'Error' || l.level === 'Security'
+    ).length;
+
+    const feeRevenue = data.feeReceipts
+      .filter((r) => r.status === 'Issued')
+      .reduce((s, r) => s + r.total_paid, 0);
+    const approvedExpenses = data.expenses
+      .filter((e) => e.approval_status === 'Approved' || e.approval_status === 'Paid')
+      .reduce((s, e) => s + e.amount, 0);
+    const payrollNet = data.payrollRuns
+      .filter((p) => p.approval_status !== 'Draft')
+      .reduce((s, p) => s + p.net_salary, 0);
+
+    const pendingUpi = data.paymentSubmissions.filter(
+      (p) => p.status === 'Pending Verification'
+    ).length;
+    const pendingLeaves = data.leaveApplications.filter((l) => l.status === 'Pending').length;
+    const pendingExpenses = data.expenses.filter(
+      (e) => e.approval_status === 'Pending Approval'
+    ).length;
+    const pendingDocs = data.managedDocuments.filter(
+      (d) => d.verification_status === 'Pending Verification'
+    ).length;
+    const pendingAdmissions = data.admissionApplications.filter(
+      (a) => a.status !== 'Approved' && a.status !== 'Rejected'
+    ).length;
+    const totalApprovals =
+      pendingUpi + pendingLeaves + pendingExpenses + pendingDocs + pendingAdmissions;
+
+    const failedLogins = data.securityLoginAttempts.filter((a) => a.status !== 'Success').length;
+
+    return {
+      onlineDevices,
+      offlineDevices,
+      rfidErrorLogs,
+      feeRevenue,
+      approvedExpenses,
+      payrollNet,
+      netSurplus: feeRevenue - (approvedExpenses + payrollNet),
+      pendingUpi,
+      pendingLeaves,
+      pendingExpenses,
+      pendingDocs,
+      pendingAdmissions,
+      totalApprovals,
+      failedLogins,
+    };
+  }, [data]);
+
+  const navGroups: PortalNavGroup[] = [
+    {
+      id: 'executive',
+      label: 'Command Centre',
+      defaultOpen: true,
+      items: [
+        { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+        { id: 'analytics', label: 'Executive P&L', icon: BarChart3 },
+        { id: 'school_management', label: 'School Setup', icon: Building2 },
+      ],
+    },
+    {
+      id: 'finance',
+      label: 'Finance & Payroll',
+      defaultOpen: true,
+      items: [
+        {
+          id: 'accounting',
+          label: 'Fee Accounting',
+          icon: CreditCard,
+          badge: kpis.pendingUpi > 0 ? kpis.pendingUpi : undefined,
+        },
+        {
+          id: 'expenses',
+          label: 'Expenses & Budgets',
+          icon: ReceiptIndianRupee,
+          badge: kpis.pendingExpenses > 0 ? kpis.pendingExpenses : undefined,
+        },
+        { id: 'payroll', label: 'Payroll & Payslips', icon: Banknote },
+      ],
+    },
+    {
+      id: 'people_admissions',
+      label: 'People & Admissions',
+      defaultOpen: false,
+      items: [
+        { id: 'user_management', label: 'Accounts & Users', icon: UserCog },
+        { id: 'unified_admission', label: 'New Admission Wizard', icon: UserPlus },
+        {
+          id: 'admissions',
+          label: 'Admissions Pipeline',
+          icon: UserPlus,
+          badge: kpis.pendingAdmissions > 0 ? kpis.pendingAdmissions : undefined,
+        },
+        {
+          id: 'hr',
+          label: 'Employee & HR',
+          icon: Briefcase,
+          badge: kpis.pendingLeaves > 0 ? kpis.pendingLeaves : undefined,
+        },
+      ],
+    },
+    {
+      id: 'academics',
+      label: 'Academics',
+      defaultOpen: false,
+      items: [
+        { id: 'teacher_allocation', label: 'Allocation Matrix', icon: BookOpen },
+        { id: 'timetable', label: 'Timetable & Substitutes', icon: CalendarClock },
+        { id: 'exams', label: 'Exams Controller', icon: Award },
+        { id: 'library', label: 'Library', icon: BookOpen },
+        { id: 'calendar', label: 'School Calendar', icon: Calendar },
+      ],
+    },
+    {
+      id: 'operations',
+      label: 'Operations & Comms',
+      defaultOpen: false,
+      items: [
+        { id: 'rfid', label: 'RFID Gates & Devices', icon: Radio },
+        { id: 'transport', label: 'Transport & Fleet', icon: Bus },
+        { id: 'inventory', label: 'Inventory & Assets', icon: Boxes },
+        { id: 'certificates', label: 'Certificates & TC', icon: FileBadge2 },
+        {
+          id: 'documents',
+          label: 'Document Vault',
+          icon: FolderLock,
+          badge: kpis.pendingDocs > 0 ? kpis.pendingDocs : undefined,
+        },
+        { id: 'notifications', label: 'Broadcast & Alerts', icon: BellRing },
+        { id: 'ptm_complaints', label: 'PTM & Complaints', icon: BellRing },
+      ],
+    },
+    {
+      id: 'security_system',
+      label: 'Security & System',
+      defaultOpen: false,
+      items: [
+        {
+          id: 'security',
+          label: 'Security & RBAC',
+          icon: ShieldAlert,
+          badge: kpis.failedLogins > 0 ? kpis.failedLogins : undefined,
+        },
+        { id: 'audit_logs', label: 'Audit Logs', icon: History },
+        { id: 'ops_health', label: 'System Health', icon: RotateCcw },
+        { id: 'erp_workflows', label: 'Workflow Hardening', icon: Activity },
+        { id: 'backup_storage', label: 'Backups & Storage', icon: Database },
+      ],
+    },
+  ];
+
+  const togglePrincipalPerm = async (key: keyof PrincipalPermissions) => {
+    await updatePrincipalPermissions(
+      {
+        ...data.principalPermissions,
+        [key]: !data.principalPermissions[key],
+      },
+      actorEmail,
+      actorRole
+    );
+    notify('Principal permission flag updated.');
+  };
+
+  const toggleRbacFlag = async (
+    rule: RolePermissionRule,
+    field: keyof Omit<RolePermissionRule, 'role' | 'label'>
+  ) => {
+    if (rule.role === 'super_admin' && field === 'can_manage_security') return;
+    await updateRolePermissionRule(
+      { ...rule, [field]: !rule[field] },
+      actorEmail,
+      actorRole
+    );
+    notify(`Updated RBAC permission matrix for ${rule.label}.`);
+  };
+
+  return (
+    <PortalLayout
+      portalTitle="Super Admin"
+      portalSubtitle={`${data.settings.school_name} · Institutional Governance & Oversight`}
+      navGroups={navGroups}
+      activeTab={activeTab}
+      onSelectTab={(id) => setActiveTab(id as SuperAdminTab)}
+    >
+      <SeoHead
+        title={`Super Admin Command Center | ${data.settings.school_name}`}
+        description="Executive owner command center with P&L analytics, payroll, expense governance, security logs, and RBAC matrix."
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className="mb-5 flex items-center justify-between rounded-xl bg-[#0F294A] px-4 py-3 text-xs font-medium text-white shadow-md no-print"
+        >
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl bg-[#0F294A] p-6 text-white">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-[#D4AD60]">
+                  Exclusive Owner Governance Layer
+                </p>
+                <h2 className="mt-1 font-serif text-2xl font-bold">
+                  Executive School Command Center
+                </h2>
+                <p className="mt-1 text-xs text-[#F7F6F1]/80">
+                  Real-time oversight across net financial balance, RFID gate infrastructure,
+                  pending institutional approvals, and authentication security.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('analytics')}
+                  className="shrink-0 whitespace-nowrap rounded-lg bg-[#D4AD60] px-3.5 py-2 text-xs font-bold text-[#091B33] hover:bg-[#e1bd74]"
+                >
+                  Open Executive P&amp;L
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('security')}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-white/25 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                >
+                  Security &amp; RBAC
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Actionable KPI Grid — every card drills into the live records */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('rfid')}
+              className="text-left rounded-xl border border-[#0F294A]/12 bg-white p-5 hover:border-[#D4AD60] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-[#525B66]">
+                <span>RFID Gate Health</span>
+                <Activity className="h-4 w-4 text-[#B68F43]" aria-hidden="true" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F294A]">
+                {kpis.onlineDevices} / {kpis.onlineDevices + kpis.offlineDevices}
+              </div>
+              <div className="mt-1 text-xs text-[#525B66]">
+                {kpis.offlineDevices} offline · {kpis.rfidErrorLogs} error log(s)
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('analytics')}
+              className="text-left rounded-xl border border-[#0F294A]/12 bg-white p-5 hover:border-[#D4AD60] transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-medium text-[#525B66]">Revenue vs Outflow Net</div>
+              <div
+                className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
+                  kpis.netSurplus >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                }`}
+              >
+                {formatINR(kpis.netSurplus)}
+              </div>
+              <div className="mt-1 text-xs text-[#525B66] font-mono tabular-nums">
+                In {formatINR(kpis.feeRevenue)} · Out{' '}
+                {formatINR(kpis.approvedExpenses + kpis.payrollNet)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('accounting')}
+              className="text-left rounded-xl border border-[#0F294A]/12 bg-white p-5 hover:border-[#D4AD60] transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-medium text-[#525B66]">Pending Approvals</div>
+              <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-[#0F294A]">
+                {kpis.totalApprovals}
+              </div>
+              <div className="mt-1 text-xs text-[#525B66]">
+                {kpis.pendingExpenses} exp · {kpis.pendingUpi} UPI · {kpis.pendingLeaves} leave
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('security')}
+              className="text-left rounded-xl border border-[#0F294A]/12 bg-white p-5 hover:border-[#D4AD60] transition-colors cursor-pointer"
+            >
+              <div className="text-xs font-medium text-[#525B66]">Failed Login Monitor</div>
+              <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-rose-800">
+                {kpis.failedLogins}
+              </div>
+              <div className="mt-1 text-xs text-[#525B66]">
+                Across {data.securityLoginAttempts.length} logged attempts
+              </div>
+            </button>
+          </div>
+
+          {/* Quick Governance Launchers */}
+          <div className="grid gap-4 md:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('expenses')}
+              className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-[#D4AD60]"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-[#B68F43]">
+                Expense &amp; Budget Control
+              </p>
+              <p className="mt-1 font-serif text-lg font-bold text-[#0F294A]">
+                {kpis.pendingExpenses} Expense Voucher(s) Awaiting Review
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Review department utility bills, maintenance claims, and P&amp;L budget allocations.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('payroll')}
+              className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-[#D4AD60]"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-[#B68F43]">
+                Staff Payroll Runs
+              </p>
+              <p className="mt-1 font-serif text-lg font-bold text-[#0F294A]">
+                {data.salaryStructures.length} Configured Staff Structures
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Generate monthly payroll, audit leave deductions, and authorize payslips.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('notifications')}
+              className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-[#D4AD60]"
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-[#B68F43]">
+                Campus Broadcasts
+              </p>
+              <p className="mt-1 font-serif text-lg font-bold text-[#0F294A]">
+                {data.notificationDeliveryLogs.length} Delivery Log(s) Recorded
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Dispatch urgent circulars targeted by class, section, or role across channels.
+              </p>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'analytics' && (
+        <AnalyticsDashboardModule
+          includeFinancePnl={true}
+          title="Super Admin Executive School & P&L Analytics"
+        />
+      )}
+      {activeTab === 'school_management' && (
+        <SchoolManagementModule
+          actorId={actorId}
+          actorName={actorName}
+          actorEmail={actorEmail}
+          actorRole={actorRole}
+          onInspectStudent={(sid) =>
+            navigate(getProfileRoute('student', sid), {
+              state: { returnTo: '/portal/super-admin', returnLabel: 'Back to Super Admin' },
+            })
+          }
+        />
+      )}
+      {activeTab === 'user_management' && (
+        <UserManagementModule
+          actorId={actorId}
+          actorName={actorName}
+          actorEmail={actorEmail}
+          actorRole={actorRole}
+          onInspectStudent={(sid) =>
+            navigate(getProfileRoute('student', sid), {
+              state: { returnTo: '/portal/super-admin', returnLabel: 'Back to Super Admin' },
+            })
+          }
+        />
+      )}
+      {activeTab === 'expenses' && <ExpenseManagementModule />}
+      {activeTab === 'payroll' && <PayrollManagementModule />}
+      {activeTab === 'accounting' && <AccountingWorkspace notify={notify} />}
+      {activeTab === 'exams' && <ExaminationManagementModule mode="controller" />}
+      {activeTab === 'notifications' && <NotificationManagerModule />}
+      {activeTab === 'timetable' && <TimetableGeneratorModule />}
+      {activeTab === 'teacher_allocation' && <TeacherAllocationMatrix notify={notify} />}
+      {activeTab === 'inventory' && <InventoryManagementModule />}
+      {activeTab === 'library' && <LibraryManagementModule mode="librarian" />}
+      {activeTab === 'documents' && <DocumentManagementModule role="super_admin" canVerify />}
+      {activeTab === 'calendar' && <SchoolCalendarModule role="super_admin" canEdit />}
+      {activeTab === 'admissions' && <AdmissionManagementModule />}
+      {activeTab === 'unified_admission' && <UnifiedAdmissionWizard notify={notify} />}
+      {activeTab === 'hr' && <HrManagementModule canApproveLeaves />}
+      {activeTab === 'rfid' && <RfidManagementModule />}
+      {activeTab === 'transport' && <TransportManagementModule />}
+      {activeTab === 'certificates' && <CertificateDocumentModule canApprove />}
+      {activeTab === 'ptm_complaints' && (
+        <PtmAndComplaintsModule mode="admin" defaultSubTab="complaints" notify={notify} />
+      )}
+      {activeTab === 'erp_workflows' && <ErpHardeningPanel />}
+      {activeTab === 'audit_logs' && <AuditLogViewerModule actorRole={actorRole} />}
+      {activeTab === 'ops_health' && <SystemOperationsMonitor />}
+      {activeTab === 'backup_storage' && <BackupRestoreCleanupModule />}
+
+      {activeTab === 'security' && (
+        <div className="space-y-6">
+          {/* Role Permission Matrix */}
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6">
+            <h2 className="font-serif text-xl font-bold text-[#0F294A]">
+              Role-Based Access Control (RBAC) Matrix
+            </h2>
+            <p className="mt-1 text-xs text-slate-600">
+              Super Admin exclusive rule matrix governing module visibility across all 9 roles.
+            </p>
+            <table className="mt-4 w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Role</th>
+                  <th className="px-2 py-2 font-semibold">Analytics</th>
+                  <th className="px-2 py-2 font-semibold">P&amp;L Finance</th>
+                  <th className="px-2 py-2 font-semibold">Expenses</th>
+                  <th className="px-2 py-2 font-semibold">Payroll</th>
+                  <th className="px-2 py-2 font-semibold">Library</th>
+                  <th className="px-2 py-2 font-semibold">Inventory</th>
+                  <th className="px-2 py-2 font-semibold">Exams</th>
+                  <th className="px-2 py-2 font-semibold">Docs</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.rolePermissionRules.map((rule) => (
+                  <tr key={rule.role}>
+                    <td className="px-3 py-2.5 font-semibold text-[#0F294A]">
+                      {rule.label}
+                      <div className="font-mono text-[10px] text-slate-500">{rule.role}</div>
+                    </td>
+                    {(
+                      [
+                        'can_view_analytics',
+                        'can_view_financial_pnl',
+                        'can_manage_expenses',
+                        'can_manage_payroll',
+                        'can_manage_library',
+                        'can_manage_inventory',
+                        'can_manage_exams',
+                        'can_manage_documents',
+                      ] as const
+                    ).map((field) => (
+                      <td key={field} className="px-2 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={rule[field]}
+                          onChange={() => void toggleRbacFlag(rule, field)}
+                          className="h-4 w-4 accent-[#0F294A]"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Principal Delegation Flags */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+            <h2 className="font-serif text-lg font-bold text-[#0F294A]">
+              Principal Portal Delegation Flags
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  {
+                    key: 'canViewDetailedLedgers',
+                    label: 'View Fee Ledgers & Collection Reports',
+                  },
+                  {
+                    key: 'canApproveFeeWaiversAndRefunds',
+                    label: 'Approve Fee Waivers & Refund Requests',
+                  },
+                  {
+                    key: 'canApproveLeaveRequests',
+                    label: 'Approve Teacher & Staff Leave Requests',
+                  },
+                  {
+                    key: 'canApproveCertificates',
+                    label: 'Approve Official Certificates & TC',
+                  },
+                  {
+                    key: 'canPublishResults',
+                    label: 'Authorize Examination Result Publication',
+                  },
+                  {
+                    key: 'canEditSettings',
+                    label: 'Edit Principal Profile & Academic Message',
+                  },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.key}
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold text-[#0F294A]"
+                >
+                  <span>{item.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={data.principalPermissions[item.key]}
+                    onChange={() => void togglePrincipalPerm(item.key)}
+                    className="h-4 w-4 accent-[#0F294A]"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Failed & Successful Login Attempts Monitor */}
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6">
+            <h2 className="font-serif text-lg font-bold text-[#0F294A]">
+              Authentication &amp; Failed Login Security Monitor
+            </h2>
+            <table className="mt-3 w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Timestamp</th>
+                  <th className="px-3 py-2 font-semibold">Email</th>
+                  <th className="px-3 py-2 font-semibold">Target Role</th>
+                  <th className="px-3 py-2 font-semibold">Status</th>
+                  <th className="px-3 py-2 font-semibold">Diagnostic Note</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.securityLoginAttempts.map((att) => (
+                  <tr key={att.id}>
+                    <td className="px-3 py-2.5 font-mono text-slate-500">
+                      {new Date(att.created_at).toLocaleString('en-IN')}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[#0F294A]">{att.email}</td>
+                    <td className="px-3 py-2.5 font-mono">{att.attempted_role}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          att.status === 'Success'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {att.status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600">{att.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Audit Logs & Demo Workspace Reset */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[#0F294A]">
+                  System Environment &amp; Demo Workspace Reset
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Runtime:{' '}
+                  <strong className="font-mono">
+                    {isSupabaseConfigured
+                      ? 'PRODUCTION MODE (Supabase PostgreSQL)'
+                      : 'DEMO MODE (Local IndexedDB)'}
+                  </strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  to="/config"
+                  className="rounded-md border border-slate-300 px-3.5 py-2 text-xs font-semibold text-[#0F294A] hover:bg-slate-50"
+                >
+                  System Readiness Console
+                </Link>
+                {!isSupabaseConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => setShowResetModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-800 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    RESET DEMO DATA
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <ConfirmModal
+            open={showResetModal}
+            title="Reset All Demo Data?"
+            message="Restores all ERP modules, expenses, payroll runs, library stock, inventory, and security logs to the clean verified Royal International School demo snapshot."
+            confirmLabel="Reset Demo Workspace"
+            onCancel={() => setShowResetModal(false)}
+            onConfirm={async () => {
+              await resetDemoWorkspace(actorEmail, actorRole);
+              setShowResetModal(false);
+              notify('Demo workspace restored to clean verified snapshot.');
+            }}
+          />
+        </div>
+      )}
+      <StudentProfileModal
+        studentId={profileStudentId}
+        onClose={() => setProfileStudentId(null)}
+      />
+    </PortalLayout>
+  );
+};
