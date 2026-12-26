@@ -13,6 +13,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useSchoolData } from '../../context/SchoolDataContext';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { createDemoLogin, inviteAccount, findDemoLogin } from '../../services/accountProvisioning';
+import { schoolRepository } from '../../services/repository';
 import { formatINR } from '../../services/accountingEngine';
 import {
   computeIncompleteOnboarding,
@@ -45,6 +47,7 @@ export const UnifiedAdmissionWizard: React.FC<{
     assignStudentRfidCard,
     assignStudentTransport,
     assignFeesToClassOrStudent,
+    upsertManagedDocument,
   } = useSchoolData();
 
   const [mode, setMode] = useState<'wizard' | 'incomplete'>('wizard');
@@ -52,6 +55,7 @@ export const UnifiedAdmissionWizard: React.FC<{
   const [parentQuery, setParentQuery] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [admissionFiles,setAdmissionFiles]=useState<File[]>([]);
   const [completed, setCompleted] = useState<CompletedAdmissionSummary | null>(null);
 
   const ADMISSION_DRAFT_KEY = 'ris_unified_admission_draft_v1';
@@ -62,7 +66,7 @@ export const UnifiedAdmissionWizard: React.FC<{
 
   const [draft, setDraft] = useState<UnifiedAdmissionDraft>(() => {
     try {
-      const raw = localStorage.getItem(ADMISSION_DRAFT_KEY);
+      const raw = isSupabaseConfigured ? null : localStorage.getItem(ADMISSION_DRAFT_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<UnifiedAdmissionDraft>;
         if (parsed && typeof parsed.fullName === 'string') {
@@ -70,7 +74,7 @@ export const UnifiedAdmissionWizard: React.FC<{
             admissionNumber: parsed.admissionNumber || generateNextAdmissionNumber(data.students),
             fullName: parsed.fullName || '',
             dateOfBirth: parsed.dateOfBirth || '',
-            gender: parsed.gender || 'Male',
+            gender: parsed.gender || '',
             classId: parsed.classId || '',
             sectionId: parsed.sectionId || '',
             rollNumber: parsed.rollNumber || '',
@@ -102,7 +106,7 @@ export const UnifiedAdmissionWizard: React.FC<{
       admissionNumber: generateNextAdmissionNumber(data.students),
       fullName: '',
       dateOfBirth: '',
-      gender: 'Male',
+      gender: '',
       classId: '',
       sectionId: '',
       rollNumber: '',
@@ -129,7 +133,7 @@ export const UnifiedAdmissionWizard: React.FC<{
   useEffect(() => {
     try {
       const hasContent = Boolean(draft.fullName.trim() || draft.guardianName.trim() || draft.classId);
-      if (hasContent && !completed) {
+      if (!isSupabaseConfigured && hasContent && !completed) {
         localStorage.setItem(ADMISSION_DRAFT_KEY, JSON.stringify(draft));
         setDraftSavedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
       }
@@ -140,7 +144,7 @@ export const UnifiedAdmissionWizard: React.FC<{
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(ADMISSION_DRAFT_KEY);
+      const raw = isSupabaseConfigured ? null : localStorage.getItem(ADMISSION_DRAFT_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<UnifiedAdmissionDraft>;
         if (parsed.fullName || parsed.guardianName || parsed.classId) {
@@ -200,11 +204,20 @@ export const UnifiedAdmissionWizard: React.FC<{
       setErrors(['Select an explicit fee due date before completing admission with fee assignment.']);
       return;
     }
+    const guardian = data.parents.find(p=>p.id===draft.existingParentId);
+    const guardianEmail = (guardian?.email || draft.guardianEmail).trim().toLowerCase();
+    const studentEmail = draft.email.trim().toLowerCase();
+    if ((draft.createStudentLogin && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(studentEmail)) || (draft.createParentLogin && !guardian?.user_id && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardianEmail))) {
+      setErrors(['A valid separate email is required for each requested login. Uncheck login creation to defer.']); return;
+    }
+    if (draft.createStudentLogin && draft.createParentLogin && studentEmail === guardianEmail) {setErrors(['Student and guardian must have different login email addresses.']);return;}
+    if (isSupabaseConfigured && !guardian && !guardianEmail) {setErrors(['Enter the guardian email or select an existing guardian.']);return;}
+    if (!user) {setErrors(['Sign in before completing admission.']);return;}
     setErrors([]);
     setSubmitting(true);
     try {
       const now = new Date().toISOString();
-      const studentId = `stu-${Date.now()}`;
+      const studentId = crypto.randomUUID();
       const existingParent = draft.existingParentId
         ? data.parents.find((p) => p.id === draft.existingParentId)
         : undefined;
@@ -212,17 +225,11 @@ export const UnifiedAdmissionWizard: React.FC<{
       // In Demo Mode, assign explicit simulated auth user IDs when account creation is requested
       // so onboarding readiness tracks accurately. In Production Mode, account creation runs
       // server-side via the manage-accounts Edge Function.
-      const simulatedParentAuthId =
-        !isSupabaseConfigured && draft.createParentLogin
-          ? `demo-auth-par-${Date.now()}`
-          : null;
-      const simulatedStudentAuthId =
-        !isSupabaseConfigured && draft.createStudentLogin
-          ? `demo-auth-stu-${Date.now()}`
-          : null;
+      const simulatedParentAuthId = null;
+      const simulatedStudentAuthId = null;
 
       const parentRecord: ParentRecord = existingParent || {
-        id: `par-${Date.now()}`,
+        id: crypto.randomUUID(),
         user_id: simulatedParentAuthId,
         full_name: draft.guardianName.trim(),
         email: draft.guardianEmail.trim(),
@@ -247,7 +254,7 @@ export const UnifiedAdmissionWizard: React.FC<{
         gender: draft.gender,
         class_id: draft.classId,
         section_id: draft.sectionId,
-        roll_number: draft.rollNumber.trim() || String(data.students.length + 1),
+        roll_number: draft.rollNumber.trim(),
         guardian_name: parentRecord.full_name,
         phone: draft.phone.trim() || parentRecord.phone,
         email: draft.email.trim(),
@@ -265,11 +272,28 @@ export const UnifiedAdmissionWizard: React.FC<{
 
       await upsertStudent(studentRecord);
       await linkParentStudent({
-        id: `sp-${studentId}-${parentRecord.id}`,
+        id: crypto.randomUUID(),
         student_id: studentId,
         parent_id: parentRecord.id,
         relationship: draft.guardianRelation || 'Guardian',
       });
+
+      const linkLogin = async (role:'student'|'parent', record:StudentRecord|ParentRecord, identifier?:string) => {
+        if(record.user_id) return;
+        const payload={role,email:record.email,full_name:record.full_name,identifier,linked_entity_id:record.id};
+        const account = isSupabaseConfigured
+          ? await inviteAccount({...payload,existing_entity_id:record.id,phone:record.phone})
+          : {user_id:createDemoLogin(payload,user.role,user.fullName).id};
+        record.user_id=account.user_id;
+      };
+      if(draft.createStudentLogin) {
+        await linkLogin('student',studentRecord,studentRecord.admission_number);
+        await upsertStudent(studentRecord);
+      }
+      if(draft.createParentLogin && !parentRecord.user_id) {
+        await linkLogin('parent',parentRecord);
+        await upsertParent(parentRecord);
+      }
 
       let rfidAssigned = false;
       const cleanUid = draft.rfidCardUid.trim().toUpperCase();
@@ -319,6 +343,13 @@ export const UnifiedAdmissionWizard: React.FC<{
       setDraftSavedAt(null);
       setHasRestoredDraft(false);
 
+      for(const file of admissionFiles) {
+        const uploaded=await schoolRepository.uploadPrivateDocument(studentRecord.id,file);
+        await upsertManagedDocument({id:'doc-'+crypto.randomUUID(),owner_type:'student',owner_id:studentRecord.id,owner_name:studentRecord.full_name,
+          category:'Admission Record',title:file.name,file_name:file.name,file_url:isSupabaseConfigured?'private:'+uploaded.path:uploaded.signedUrl,file_size_label:Math.ceil(file.size/1024)+' KB',verification_status:'Pending Verification',expiry_date:null,
+          allowed_roles:['super_admin','admin','principal','parent','student'],uploaded_by:user.fullName,verified_by:'',notes:'Admission document',created_at:now,updated_at:now},user.fullName,user.role);
+      }
+      setAdmissionFiles([]);
       setCompleted({
         student: studentRecord,
         parent: parentRecord,
@@ -357,7 +388,7 @@ export const UnifiedAdmissionWizard: React.FC<{
       admissionNumber: generateNextAdmissionNumber(data.students),
       fullName: '',
       dateOfBirth: '',
-      gender: 'Male',
+      gender: '',
       classId: '',
       sectionId: '',
       rollNumber: '',
@@ -554,20 +585,8 @@ export const UnifiedAdmissionWizard: React.FC<{
               </div>
             </div>
             {(draft.createStudentLogin || draft.createParentLogin) && (
-              <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                {isSupabaseConfigured ? (
-                  <>
-                    Production note: To provision Supabase Auth login credentials for the
-                    student/parent, use the User Management &amp; Accounts tab (calls the
-                    server-side <code className="font-mono">manage-accounts</code> Edge Function).
-                  </>
-                ) : (
-                  <>
-                    Demo mode note: Simulated local account IDs were linked to this record for
-                    onboarding readiness tracking. No live email invitations or authentication
-                    credentials are sent in Demo Mode.
-                  </>
-                )}
+              <p className="text-xs text-emerald-950 bg-white border border-emerald-200 rounded-lg p-2.5">
+                {isSupabaseConfigured ? 'Requested login accounts are linked. New account holders must accept their invitation and set a password.' : 'Requested demo login accounts are linked. Use their registered email or student admission number to sign in; no email is sent.'}
               </p>
             )}
           </div>
@@ -740,11 +759,15 @@ export const UnifiedAdmissionWizard: React.FC<{
                   onChange={(e) => setDraft({ ...draft, gender: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#0F294A]/20 bg-white"
                 >
+                  <option value="">Select / not specified</option>
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                   <option value="Other">Other</option>
                 </select>
               </div>
+              <label className="sm:col-span-2 block font-semibold text-[#525B66]">Admission photo and documents (private vault; optional)<input multiple type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e=>setAdmissionFiles(Array.from(e.target.files||[]))} className="block mt-1 text-xs"/><span className="block mt-1 font-normal">{admissionFiles.length} selected; maximum 15 MB per file.</span></label>
+              <div><label className="block font-semibold text-[#525B66] mb-1">Student login email</label><input type="email" value={draft.email} onChange={e=>setDraft({...draft,email:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></div>
+              <div><label className="block font-semibold text-[#525B66] mb-1">Student phone (optional)</label><input type="tel" value={draft.phone} onChange={e=>setDraft({...draft,phone:e.target.value})} className="w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></div>
               <div>
                 <label className="block font-semibold text-[#525B66] mb-1">Blood Group</label>
                 <input
@@ -807,7 +830,7 @@ export const UnifiedAdmissionWizard: React.FC<{
               </div>
               <div>
                 <label className="block font-semibold text-[#525B66] mb-1">
-                  Roll Number (Auto if empty)
+                  Roll Number (optional)
                 </label>
                 <input
                   type="text"

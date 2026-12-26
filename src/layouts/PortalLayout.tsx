@@ -107,8 +107,8 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   }, [activeTab, resolvedGroups]);
 
   useEffect(() => {
-    if (user && syncedRoleRef.current !== `${user.role}:${user.mode}`) {
-      syncedRoleRef.current = `${user.role}:${user.mode}`;
+    if (user && syncedRoleRef.current !== `${user.id}:${user.role}:${user.mode}`) {
+      syncedRoleRef.current = `${user.id}:${user.role}:${user.mode}`;
       if (user.mode === 'supabase') {
         const matchedTeacher =
           user.role === 'teacher'

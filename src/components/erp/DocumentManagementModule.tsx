@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useSchoolData } from '../../context/SchoolDataContext';
+import { schoolRepository } from '../../services/repository';
 import type { ManagedDocument, UserRole } from '../../types/school';
 
 interface DocumentManagementModuleProps {
@@ -60,7 +61,8 @@ export const DocumentManagementModule: React.FC<DocumentManagementModuleProps> =
   const [title, setTitle] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [selectedFileName, setSelectedFileName] = useState('');
-  const [selectedFileUrl, setSelectedFileUrl] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File|null>(null);
+  const [uploadBusy,setUploadBusy]=useState(false);
   const [selectedFileSize, setSelectedFileSize] = useState('180 KB');
   const [notes, setNotes] = useState('');
 
@@ -128,14 +130,17 @@ export const DocumentManagementModule: React.FC<DocumentManagementModuleProps> =
     const file = e.target.files?.[0];
     if (!file) return;
     setSelectedFileName(file.name);
-    setSelectedFileUrl(URL.createObjectURL(file));
+    setSelectedFile(file);
     setSelectedFileSize(`${Math.max(1, Math.round(file.size / 1024))} KB`);
   };
 
   const handleUploadDocument = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-
+    if (!title.trim()||uploadBusy) return;
+    if(!selectedFile || !(scopedOwnerId||ownerId)) {setBanner({ok:false,text:'Select an owner and a real file before uploading.'});return;}
+    setUploadBusy(true);
+    try {
+    const uploaded=await schoolRepository.uploadPrivateDocument(scopedOwnerId||ownerId,selectedFile);
     const chosenOwner = ownerOptions.find((o) => o.id === ownerId);
     const allowed: UserRole[] =
       ownerType === 'student'
@@ -154,7 +159,7 @@ export const DocumentManagementModule: React.FC<DocumentManagementModuleProps> =
       category,
       title: title.trim(),
       file_name: selectedFileName || `${title.trim().toLowerCase().replace(/\s+/g, '_')}.pdf`,
-      file_url: selectedFileUrl || '',
+      file_url: isDemoMode?uploaded.signedUrl:'private:'+uploaded.path,
       file_size_label: selectedFileSize,
       verification_status: canVerify ? 'Verified' : 'Pending Verification',
       expiry_date: expiryDate.trim() || null,
@@ -173,9 +178,11 @@ export const DocumentManagementModule: React.FC<DocumentManagementModuleProps> =
     });
     setTitle('');
     setSelectedFileName('');
-    setSelectedFileUrl('');
+    setSelectedFile(null);
     setExpiryDate('');
     setNotes('');
+    }catch(err){setBanner({ok:false,text:err instanceof Error?err.message:'Upload failed.'});}
+    finally{setUploadBusy(false);}
   };
 
   const handlePreviewOrDownload = async (doc: ManagedDocument) => {
@@ -188,7 +195,9 @@ export const DocumentManagementModule: React.FC<DocumentManagementModuleProps> =
     );
     if (doc.file_url) {
       const a = document.createElement('a');
-      a.href = doc.file_url;
+      try { a.href = doc.file_url.startsWith('private:')?await schoolRepository.getSignedDocumentUrl(doc.file_url.slice(8)):doc.file_url; }
+      catch(e){setBanner({ok:false,text:e instanceof Error?e.message:'Unable to open this document.'});return;}
+      if(!a.href){setBanner({ok:false,text:'Document not available.'});return;}
       a.download = doc.file_name;
       a.click();
     } else {

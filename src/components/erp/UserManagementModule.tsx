@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -13,6 +13,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { ALL_ROLES } from '../../shared/rbac';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { createDemoLogin, findDemoLogin, inviteAccount, listManagedLogins, changeManagedLoginStatus, type ManagedLogin } from '../../services/accountProvisioning';
 import { useSchoolData } from '../../context/SchoolDataContext';
 import {
   ROLE_DISPLAY_LABEL,
@@ -55,6 +58,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
     createTeacherAccount,
     updateAccountStatus,
     initiatePasswordReset,
+    upsertEmployee, upsertParent, linkParentStudent, syncErpForRole,
   } = useSchoolData();
 
   const isTeacher = actorRole === 'teacher';
@@ -73,7 +77,20 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [modalMode, setModalMode] = useState<'none' | 'student' | 'teacher' | 'csv' | 'history'>('none');
+  const [modalMode, setModalMode] = useState<'none' | 'student' | 'teacher' | 'csv' | 'history' | 'other'>('none');
+  const extraRoles = ALL_ROLES.filter(r => r !== 'student' && r !== 'teacher' && canCreateRole(actorRole,r));
+  const [managedLogins, setManagedLogins] = useState<ManagedLogin[]>([]);
+  const [extraRole, setExtraRole] = useState<UserRole>('accountant');
+  const [extraName, setExtraName] = useState('');
+  const [extraEmail, setExtraEmail] = useState('');
+  const [extraPhone, setExtraPhone] = useState('');
+  const [extraDepartment, setExtraDepartment] = useState('');
+  const [extraChildren, setExtraChildren] = useState<string[]>([]);
+  const [creatingExtra, setCreatingExtra] = useState(false);
+  const reloadLogins = async () => setManagedLogins((await listManagedLogins()).filter(l=>canCreateRole(actorRole,l.role)));
+  useEffect(() => {
+    if (extraRoles.length) void reloadLogins().catch(err => setFeedback({type:'err',text:err.message}));
+  }, [actorRole]);
   const [historyTarget, setHistoryTarget] = useState<ManagedUserAccountView | null>(null);
 
   // Student form state
@@ -89,6 +106,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   const [stuExistingParentId, setStuExistingParentId] = useState('');
   const [stuPhone, setStuPhone] = useState('');
   const [stuEmail, setStuEmail] = useState('');
+  const [guardianEmail,setGuardianEmail]=useState('');
   const [stuAddress, setStuAddress] = useState('');
   const [stuAdmissionDate, setStuAdmissionDate] = useState(new Date().toISOString().slice(0, 10));
 
@@ -102,7 +120,8 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   const [tchQualification, setTchQualification] = useState('');
   const [tchSubjects, setTchSubjects] = useState('');
   const [tchJoiningDate, setTchJoiningDate] = useState(new Date().toISOString().slice(0, 10));
-  const [tchAssignSectionId, setTchAssignSectionId] = useState(data.sections[0]?.id || '');
+  const [tchAssignSectionId, setTchAssignSectionId] = useState('');
+  const [tchSubjectId,setTchSubjectId]=useState('');
   const [tchIsClassTeacher, setTchIsClassTeacher] = useState(false);
 
   // CSV bulk import state
@@ -169,7 +188,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         rows.push({
           id: e.id,
           entity_kind: 'employee',
-          role: 'employee',
+          role: managedLogins.find(l => l.email.toLowerCase() === e.email.toLowerCase())?.role || e.role_override || 'employee',
           full_name: e.full_name,
           identifier: e.employee_code,
           email: e.email,
@@ -202,8 +221,14 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
       }
     }
 
+    for (const account of managedLogins) {
+      const match = rows.find(r => r.email.toLowerCase() === account.email.toLowerCase());
+      const status: AccountStatus = account.account_status === 'active' ? 'Active' : account.account_status === 'invited' ? 'Invited' : account.account_status === 'suspended' ? 'Suspended' : 'Inactive';
+      if (match) { match.role = account.role; match.status = status; continue; }
+      rows.push({id: account.id, entity_kind: account.role, role:account.role, full_name:account.full_name, identifier:account.identifier || account.email, email:account.email, phone:account.phone || '', status, created_by_name:account.created_by_name || 'Administration', created_by_role:account.created_by_role || '', created_at:account.created_at, updated_at:account.created_at});
+    }
     return rows;
-  }, [data.students, data.teachers, data.employees, data.parents, data.classes, data.sections, data.departments, teacherSectionIds, isTeacher]);
+  }, [managedLogins, data.students, data.teachers, data.employees, data.parents, data.classes, data.sections, data.departments, teacherSectionIds, isTeacher]);
 
   const filteredAccounts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -247,6 +272,40 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
     setModalMode('teacher');
   };
 
+  const openExtraModal = () => {
+    setExtraRole(extraRoles.find(r=>r==='accountant') || extraRoles.find(r=>r!=='super_admin') || extraRoles[0] || 'accountant');
+    setExtraName(''); setExtraEmail(''); setExtraPhone(''); setExtraDepartment(''); setExtraChildren([]);
+    setModalMode('other');
+  };
+  const handleCreateExtra = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingExtra || !extraRoles.includes(extraRole)) return;
+    setCreatingExtra(true);
+    try {
+      const email = extraEmail.trim().toLowerCase();
+      if (managedLogins.some(r => r.email.toLowerCase() === email) || [...data.students,...data.teachers,...data.parents,...data.employees].some(r => r.email?.toLowerCase() === email) || findDemoLogin(email)) throw new Error('Email is already registered. Link the existing record rather than creating a duplicate.');
+      const staff = extraRole === 'employee' || extraRole === 'librarian';
+      if (staff && !extraDepartment) throw new Error('Select a department.');
+      if (extraRole === 'parent' && (!extraPhone.trim() || !extraChildren.length)) throw new Error('Select at least one child and enter the guardian phone.');
+      if (isSupabaseConfigured) {
+        await inviteAccount({role:extraRole,email,full_name:extraName,phone:extraPhone,department_id:extraDepartment,child_student_ids:extraChildren});
+        await syncErpForRole(actorRole);
+      } else {
+        const entityId = crypto.randomUUID();
+        const login = createDemoLogin({role:extraRole,email,full_name:extraName.trim(),phone:extraPhone,linked_entity_id:entityId},actorRole,actorName);
+        if (staff) await upsertEmployee({id:entityId,user_id:login.id,employee_code:'EMP-'+entityId.slice(0,8).toUpperCase(),full_name:extraName.trim(),email,phone:extraPhone,department_id:extraDepartment,designation:ROLE_DISPLAY_LABEL[extraRole],employment_type:'Full-Time',join_date:new Date().toISOString().slice(0,10),leave_balance_casual:8,leave_balance_earned:15,leave_balance_sick:6,documents:[],is_active:true,is_sample:true,created_at:new Date().toISOString(),role_override:extraRole});
+        if (extraRole === 'parent') {
+          await upsertParent({id:entityId,user_id:login.id,full_name:extraName.trim(),email,phone:extraPhone,occupation:'',address:'',can_message_teachers:true,is_active:true,is_sample:true});
+          for (const student_id of extraChildren) await linkParentStudent({id:crypto.randomUUID(),student_id,parent_id:entityId,relationship:'Guardian'});
+        }
+      }
+      await reloadLogins();
+      setModalMode('none');
+      notify('ok',isSupabaseConfigured ? 'Account created and invitation sent. The recipient must set their password.' : 'Demo account created. Sign in with its email and choose a session passphrase.');
+    } catch(err) { notify('err',err instanceof Error ? err.message : 'Unable to create account.'); }
+    finally {setCreatingExtra(false);}
+  };
+
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -254,7 +313,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         student: {
           admission_number: stuAdmNo,
           full_name: stuName,
-          date_of_birth: stuDob || '2012-01-01',
+          date_of_birth: stuDob,
           gender: stuGender,
           class_id: stuClassId,
           section_id: stuSectionId,
@@ -277,13 +336,14 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         parentId: stuExistingParentId || undefined,
         parentName: !stuExistingParentId ? stuGuardian : undefined,
         parentPhone: !stuExistingParentId ? stuPhone : undefined,
-        parentEmail: !stuExistingParentId ? stuEmail : undefined,
+        parentEmail: !stuExistingParentId ? guardianEmail : undefined,
         actorId,
         actorName,
         actorEmail,
         actorRole,
         actorTeacherId,
       });
+      void reloadLogins().catch(() => {});
       setStuName('');
       setStuRoll('');
       setStuGuardian('');
@@ -327,6 +387,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
               {
                 class_id: sec.class_id,
                 section_id: sec.id,
+                subject_id: tchSubjectId,
                 is_class_teacher: tchIsClassTeacher,
               },
             ]
@@ -336,6 +397,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         actorEmail,
         actorRole,
       });
+      void reloadLogins().catch(() => {});
       setTchName('');
       setTchEmail('');
       setTchPhone('');
@@ -367,6 +429,15 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   };
 
   const handleStatusChange = async (acc: ManagedUserAccountView, nextStatus: AccountStatus) => {
+    const login = managedLogins.find(l => l.email.toLowerCase() === acc.email.toLowerCase());
+    if (login) {
+      try {
+        await changeManagedLoginStatus(login,nextStatus === 'Active' ? 'active' : nextStatus === 'Suspended' ? 'suspended' : 'deactivated');
+        await reloadLogins();
+        notify('ok',`${acc.full_name} marked as ${nextStatus}.`);
+      } catch(err) {notify('err',(err as Error).message);}
+      return;
+    }
     if (acc.entity_kind !== 'student' && acc.entity_kind !== 'teacher' && acc.entity_kind !== 'employee' && acc.entity_kind !== 'parent') {
       return;
     }
@@ -433,6 +504,25 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const presentingOther = () => (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="new-other-account" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-stone-300 bg-white p-6">
+        <h3 id="new-other-account" className="font-serif text-xl font-semibold text-[#0F294A]">Create school account</h3>
+        <p className="mt-1 text-xs text-stone-600">Select a permitted role. {isSupabaseConfigured ? 'A secure invitation will be emailed.' : 'Demo login only; no email is sent.'}</p>
+        <form onSubmit={handleCreateExtra} className="mt-4 grid gap-4 text-sm">
+          <label>Account role<select required value={extraRole} onChange={e=>setExtraRole(e.target.value as UserRole)} className="mt-1 w-full border border-stone-300 p-2">{extraRoles.map(r=><option key={r} value={r}>{ROLE_DISPLAY_LABEL[r]}</option>)}</select></label>
+          <label>Full name<input required value={extraName} onChange={e=>setExtraName(e.target.value)} className="mt-1 w-full border border-stone-300 p-2" /></label>
+          <label>Email address<input required type="email" value={extraEmail} onChange={e=>setExtraEmail(e.target.value)} className="mt-1 w-full border border-stone-300 p-2" /></label>
+          <label>Phone<input type="tel" required={extraRole==='parent'} value={extraPhone} onChange={e=>setExtraPhone(e.target.value)} className="mt-1 w-full border border-stone-300 p-2" /></label>
+          {(extraRole==='employee'||extraRole==='librarian')&&<label>Department<select required value={extraDepartment} onChange={e=>setExtraDepartment(e.target.value)} className="mt-1 w-full border border-stone-300 p-2"><option value="">Select department</option>{data.departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+          {extraRole==='parent'&&<fieldset><legend>Link enrolled children</legend><div className="max-h-48 overflow-auto border border-stone-200 p-2">{data.students.filter(st=>st.is_active).map(st=><label key={st.id} className="flex gap-2 p-1"><input type="checkbox" checked={extraChildren.includes(st.id)} onChange={e=>setExtraChildren(prev=>e.target.checked?[...prev,st.id]:prev.filter(id=>id!==st.id))}/>{st.full_name} ({st.admission_number})</label>)}</div></fieldset>}
+          {feedback?.type==='err'&&<p role="alert" className="text-red-700">{feedback.text}</p>}
+          <div className="flex justify-end gap-2"><button type="button" disabled={creatingExtra} onClick={()=>setModalMode('none')} className="border border-stone-300 px-4 py-2">Cancel</button><button type="submit" disabled={creatingExtra} className="bg-[#0F294A] px-4 py-2 font-semibold text-white">{creatingExtra?'Creating…':'Create Account'}</button></div>
+        </form>
+      </section>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -474,6 +564,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
               </button>
             </>
           )}
+          {extraRoles.length > 0 && <button type="button" onClick={openExtraModal} className="inline-flex items-center gap-1.5 border border-[#0F294A] bg-white px-3 py-2 text-xs font-semibold text-[#0F294A] hover:bg-[#F7F6F1]"><UserPlus className="h-3.5 w-3.5" /> New Other Account</button>}
           {canCreateRole(actorRole, 'teacher') && (
             <button
               type="button"
@@ -518,9 +609,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         >
           <option value="ALL">All Permitted Roles</option>
           <option value="student">Student</option>
-          {!isTeacher && <option value="teacher">Teacher</option>}
-          {!isTeacher && <option value="employee">Staff / Employee</option>}
-          {!isTeacher && <option value="parent">Parent / Guardian</option>}
+          {!isTeacher && ALL_ROLES.filter(r=>r!=='student').map(r=><option key={r} value={r}>{ROLE_DISPLAY_LABEL[r]}</option>)}
         </select>
         <select
           value={classFilter}
@@ -731,7 +820,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
               </div>
               <div>
                 <label className="font-semibold text-[#0F294A]">Date of Birth</label>
-                <input type="date" value={stuDob} onChange={(e) => setStuDob(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2" />
+                <input required type="date" value={stuDob} onChange={(e) => setStuDob(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2" />
               </div>
               <div>
                 <label className="font-semibold text-[#0F294A]">Admission Date</label>
@@ -768,8 +857,9 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
               </div>
               <div>
                 <label className="font-semibold text-[#0F294A]">Email (for invite & login)</label>
-                <input type="email" value={stuEmail} onChange={(e) => setStuEmail(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2" />
+                <input required type="email" value={stuEmail} onChange={(e) => setStuEmail(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2" />
               </div>
+              {!stuExistingParentId && <div><label className="font-semibold text-[#0F294A]">Guardian email (different from student)</label><input required={isSupabaseConfigured} type="email" value={guardianEmail} onChange={e=>setGuardianEmail(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2"/></div>}
               <div className="sm:col-span-2">
                 <label className="font-semibold text-[#0F294A]">Residential Address</label>
                 <input value={stuAddress} onChange={(e) => setStuAddress(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2" />
@@ -830,7 +920,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
               </div>
               <div>
                 <label className="font-semibold text-[#0F294A]">Initial Section Assignment</label>
-                <select value={tchAssignSectionId} onChange={(e) => setTchAssignSectionId(e.target.value)} className="mt-1 w-full border border-stone-300 bg-white px-3 py-2">
+                <select value={tchAssignSectionId} onChange={(e) => {setTchAssignSectionId(e.target.value);setTchSubjectId('');setTchIsClassTeacher(false);}} className="mt-1 w-full border border-stone-300 bg-white px-3 py-2">
                   <option value="">Assign Later</option>
                   {data.sections.map((sec) => {
                     const cls = data.classes.find((c) => c.id === sec.class_id);
@@ -838,8 +928,9 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
                   })}
                 </select>
               </div>
+              {tchAssignSectionId && <label className="font-semibold text-[#0F294A]">Subject<select required value={tchSubjectId} onChange={e=>setTchSubjectId(e.target.value)} className="mt-1 w-full border border-stone-300 px-3 py-2"><option value="">Select subject</option>{data.subjects.filter(s=>s.class_id===data.sections.find(x=>x.id===tchAssignSectionId)?.class_id).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}
               <label className="flex items-center gap-2 pt-5 text-[#0F294A]">
-                <input type="checkbox" checked={tchIsClassTeacher} onChange={(e) => setTchIsClassTeacher(e.target.checked)} />
+                <input type="checkbox" disabled={!tchAssignSectionId} checked={tchIsClassTeacher} onChange={(e) => setTchIsClassTeacher(e.target.checked)} />
                 Appoint as Class Teacher
               </label>
               <div className="mt-2 flex justify-end gap-2 sm:col-span-2">
@@ -851,6 +942,7 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
         </div>
       )}
 
+      {modalMode === 'other' && presentingOther()}
       {/* Bulk CSV Import Modal */}
       {modalMode === 'csv' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

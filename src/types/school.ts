@@ -21,6 +21,8 @@ export interface SocialLinks {
 }
 
 export interface HomeSectionContent {
+  heroImageUrl?: string;
+  heroImageAlt?: string;
   heroHeading: string;
   heroSubheading: string;
   introHeading: string;
@@ -1719,7 +1721,7 @@ export interface AccountAuditLogRecord {
 
 export interface ManagedUserAccountView {
   id: string;
-  entity_kind: 'student' | 'teacher' | 'parent' | 'employee' | 'principal' | 'admin' | 'accountant' | 'librarian';
+  entity_kind: 'student' | 'teacher' | 'parent' | 'employee' | 'principal' | 'admin' | 'accountant' | 'librarian' | 'super_admin';
   role: UserRole;
   full_name: string;
   identifier: string; // admission no. or employee ID

@@ -41,7 +41,7 @@ as $$
     from public.student_parents sp
     join public.parents pr on pr.id = sp.parent_id
     join public.profiles p on p.id = auth.uid()
-    where sp.student_id = p_student_id
+    where sp.student_id::text = p_student_id
       and pr.user_id = auth.uid()
       and p.is_active = true
       and lower(coalesce(p.account_status, 'active')) = 'active'
@@ -95,11 +95,11 @@ create policy "ptm_select_scoped"
         select 1 from public.teachers t
         where t.user_id = auth.uid()
           and (
-            t.id = ptm_bookings.teacher_id
+            t.id::text = ptm_bookings.teacher_id
             or exists (
               select 1 from public.teacher_assignments ta
               where ta.teacher_id = t.id
-                and ta.section_id = ptm_bookings.section_id
+                and ta.section_id::text = ptm_bookings.section_id
             )
           )
       )
@@ -129,7 +129,7 @@ create policy "ptm_update_staff"
       public.ris_has_active_role(array['teacher'])
       and exists (
         select 1 from public.teachers t
-        where t.user_id = auth.uid() and t.id = ptm_bookings.teacher_id
+        where t.user_id = auth.uid() and t.id::text = ptm_bookings.teacher_id
       )
     )
   )

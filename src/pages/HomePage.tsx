@@ -77,8 +77,8 @@ export const HomePage: React.FC = () => {
         <div className="relative h-[560px] sm:h-[630px] lg:h-[690px]">
           <ParallaxHeroMedia className="w-full h-full">
             <SafeImage
-              src={CAMPUS_IMAGES.courtyard}
-              alt="Royal International School campus courtyard and academic facade"
+              src={settings.home_content.heroImageUrl || CAMPUS_IMAGES.courtyard}
+              alt={settings.home_content.heroImageAlt || 'Royal International School campus courtyard and academic facade'}
               priority
               className="w-full h-full object-cover object-center scale-105"
               fallbackTitle={settings.school_name}

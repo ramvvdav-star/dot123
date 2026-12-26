@@ -134,8 +134,8 @@ const ProtectedPortalRoute: React.FC<{
 
 export default function App() {
   return (
-    <SchoolDataProvider>
-      <AuthProvider>
+    <AuthProvider>
+      <SchoolDataProvider>
         <BrowserRouter>
           <ScrollToTop />
           <PWAUpdateToast />
@@ -440,7 +440,7 @@ export default function App() {
             </Routes>
           </Suspense>
         </BrowserRouter>
-      </AuthProvider>
-    </SchoolDataProvider>
+      </SchoolDataProvider>
+    </AuthProvider>
   );
 }

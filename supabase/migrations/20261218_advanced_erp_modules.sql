@@ -61,7 +61,7 @@ alter table public.examinations
   add column if not exists status text default 'Scheduled',
   add column if not exists published_at timestamptz;
 
-alter table public.exam_schedules
+alter table public.exam_subjects
   add column if not exists passing_marks integer default 33;
 
 alter table public.marks

@@ -193,7 +193,7 @@ export const SchoolManagementModule: React.FC<SchoolManagementModuleProps> = ({
     if (!newClassName.trim()) return;
     try {
       await upsertClass({
-        id: `cls-${Date.now()}`,
+        id: crypto.randomUUID(),
         name: newClassName.trim(),
         academic_year: activeSessionObj?.name || '2026-2027',
         display_order: data.classes.length + 1,
@@ -210,7 +210,7 @@ export const SchoolManagementModule: React.FC<SchoolManagementModuleProps> = ({
     e.preventDefault();
     if (!newSectionClassId || !newSectionName.trim()) return;
     try {
-      const sectionId = `sec-${Date.now()}`;
+      const sectionId = crypto.randomUUID();
       await upsertSection({
         id: sectionId,
         class_id: newSectionClassId,
@@ -218,16 +218,6 @@ export const SchoolManagementModule: React.FC<SchoolManagementModuleProps> = ({
         class_teacher_id: newSectionTeacherId || null,
         room_number: newSectionRoom.trim() || 'TBD',
       });
-      if (newSectionTeacherId) {
-        await upsertTeacherAssignment({
-          id: `ta-${Date.now()}`,
-          teacher_id: newSectionTeacherId,
-          class_id: newSectionClassId,
-          section_id: sectionId,
-          subject_id: '',
-          is_class_teacher: true,
-        });
-      }
       setNewSectionName('');
       setNewSectionRoom('');
       setShowAddSection(false);
@@ -243,8 +233,13 @@ export const SchoolManagementModule: React.FC<SchoolManagementModuleProps> = ({
       if (assignAsClassTeacher) {
         await upsertSection({ ...activeSection, class_teacher_id: assignTeacherId });
       }
+      if(!assignSubjectId) {
+        if(!assignAsClassTeacher) throw new Error('Select a subject or appoint a class teacher.');
+        notify('ok', 'Class teacher assigned. Select subjects separately for teaching allocation.');
+        return;
+      }
       await upsertTeacherAssignment({
-        id: `ta-${Date.now()}`,
+        id: data.teacherAssignments.find(a=>a.teacher_id===assignTeacherId&&a.section_id===activeSection.id&&a.subject_id===assignSubjectId)?.id || crypto.randomUUID(),
         teacher_id: assignTeacherId,
         class_id: activeSection.class_id,
         section_id: activeSection.id,

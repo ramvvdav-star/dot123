@@ -1,6 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { runLivePayment } from '../services/livePayments';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { INITIAL_SCHOOL_DATA } from '../data/verifiedDefaults';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { createDemoLogin, inviteAccount, manageAccounts } from '../services/accountProvisioning';
 import {
   allocatePaymentAcrossComponents,
   canRoleMutateAccounting,
@@ -14,7 +16,8 @@ import { calculateIssueFine, validateLibraryIssue } from '../services/libraryEng
 import { computeMonthlyPayrollRun } from '../services/payrollEngine';
 import { checkSubstituteAssignmentConflict } from '../services/timetableEngine';
 import { isNotificationVisibleToUser } from '../services/privacyAndAuthHelpers';
-import { schoolRepository } from '../services/repository';
+import { schoolRepository, withoutPrivateRecords } from '../services/repository';
+import { useAuth } from './AuthContext';
 import {
   assignRfidCard,
   processRfidScanEvent,
@@ -904,13 +907,22 @@ function makeReceiptNumber(): string {
 }
 
 export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [data, setData] = useState<SchoolDatabaseSnapshot>(INITIAL_SCHOOL_DATA);
+  const {user}=useAuth();
+  const liveUserRef=useRef<string|null>(user?.id||null);
+  liveUserRef.current=user?.id||null;
+  const [data, setData] = useState<SchoolDatabaseSnapshot>(()=>isSupabaseConfigured?withoutPrivateRecords(INITIAL_SCHOOL_DATA):INITIAL_SCHOOL_DATA);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [erpLoadErrors, setErpLoadErrors] = useState<
     Array<{ module: string; table: string; message: string }>
   >([]);
   const hasHydratedRef = useRef(false);
+  const recentStudents = useRef(new Map<string,StudentRecord>());
+  useLayoutEffect(()=>{
+    if(!isSupabaseConfigured)return;
+    recentStudents.current.clear();
+    setData(prev=>withoutPrivateRecords(prev));
+  },[user?.id]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -941,12 +953,15 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setErpLoadErrors([]);
         return;
       }
+      const sessionUser=liveUserRef.current;
+      if(!sessionUser)return;
       try {
         const { patch, errors } =
           await schoolRepository.fetchAuthenticatedErpSnapshotWithDiagnostics(
             role,
             teacherCanAccessFinance
           );
+        if(liveUserRef.current!==sessionUser)return;
         if (Object.keys(patch).length > 0) {
           setData((prev) => ({ ...prev, ...patch }));
         }
@@ -1032,6 +1047,7 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const pushNotification = async (note: NotificationItem) => {
+    if(isSupabaseConfigured) note={...note,id:crypto.randomUUID()};
     setData((prev) => ({ ...prev, notifications: [note, ...prev.notifications] }));
     await schoolRepository
       .syncTableUpsert('notifications', note as unknown as Record<string, unknown>)
@@ -1199,6 +1215,7 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // ERP Mutations
   const upsertStudent = async (student: StudentRecord) => {
     await schoolRepository.syncTableUpsert('students', student as unknown as Record<string, unknown>);
+    recentStudents.current.set(student.id, student);
     setData((prev) => ({ ...prev, students: upsertById(prev.students, student, true) }));
   };
 
@@ -1260,8 +1277,13 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const upsertTeacherAssignment = async (ta: TeacherAssignment) => {
+    if(!ta.subject_id || !data.subjects.some(sb=>sb.id===ta.subject_id&&sb.class_id===ta.class_id)) throw new Error('Select a valid subject belonging to the allocated class.');
+    const section=data.sections.find(sec=>sec.id===ta.section_id);
+    if(!section || section.class_id!==ta.class_id) throw new Error('Section does not belong to the selected class.');
+    if(ta.is_class_teacher && section.class_teacher_id && section.class_teacher_id!==ta.teacher_id) throw new Error('This section already has a class teacher. Change that appointment in School Setup first.');
     await schoolRepository.syncTableUpsert('teacher_assignments', ta as unknown as Record<string, unknown>);
     setData((prev) => ({ ...prev, teacherAssignments: upsertById(prev.teacherAssignments, ta) }));
+    if(ta.is_class_teacher && section.class_teacher_id!==ta.teacher_id) await upsertSection({...section,class_teacher_id:ta.teacher_id});
   };
 
   const upsertTimetableSlot = async (slot: TimetableSlot) => {
@@ -1446,7 +1468,9 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...prev,
       notifications: prev.notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
     }));
-    await schoolRepository.syncTableUpsert('notifications', { id, is_read: true });
+    if(isSupabaseConfigured && supabase && data.notifications.find(n=>n.id===id)?.target_user_id) {
+      const {error}=await supabase.from('notifications').update({is_read:true}).eq('id',id); if(error) throw new Error(error.message);
+    }
   };
 
   const markAllNotificationsRead = async (
@@ -1631,8 +1655,10 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       throw new Error('Select at least one fee component to assign.');
     }
 
+    const studentIndex = new Map(data.students.map(s=>[s.id,s]));
+    for (const [id,record] of recentStudents.current) if (!studentIndex.has(id)) studentIndex.set(id,record);
     const targetStudents = input.studentIds?.length
-      ? data.students.filter((s) => input.studentIds!.includes(s.id) && s.is_active)
+      ? [...studentIndex.values()].filter((s) => input.studentIds!.includes(s.id) && s.is_active)
       : data.students.filter((s) => s.class_id === input.targetClassId && s.is_active);
 
     if (targetStudents.length === 0) {
@@ -1643,7 +1669,9 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const now = new Date().toISOString();
 
     for (const stu of targetStudents) {
+      if (stu.class_id !== structure.class_id) throw new Error('Fee structure does not match the student class.');
       for (const item of items) {
+        if (data.studentFeeAssignments.some(a=>a.student_id===stu.id && a.academic_session_id===input.academicSessionId && a.fee_category_id===item.fee_category_id && a.installment_label===(input.installmentLabel.trim()||'Installment'))) continue;
         const assignment: StudentFeeAssignment = {
           id: `sfa-${stu.id}-${item.fee_category_id}-${Date.now()}-${Math.random()
             .toString(36)
@@ -1852,11 +1880,8 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
     }
 
-    const { allocations } = allocatePaymentAcrossComponents(
-      studentAssignments,
-      cleanAmount,
-      input.explicitAllocations
-    );
+    const { allocations, remainingUnallocated } = allocatePaymentAcrossComponents(studentAssignments,cleanAmount,input.explicitAllocations);
+    if(remainingUnallocated>0) throw new Error('Payment amount exceeds the selected outstanding components.');
 
     const submission: PaymentSubmission = {
       id: `psub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1937,6 +1962,12 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     actorEmail: string
   ): Promise<FeeReceipt> => {
     assertFinanceOperator(verifiedByRole);
+    if (isSupabaseConfigured) {
+      const result=await runLivePayment('approve_upi',submissionId);
+      if(!result.receipt) throw new Error('Payment approval returned no receipt. Contact accounts.');
+      await syncErpForRole(verifiedByRole);
+      return result.receipt;
+    }
     const sub = data.paymentSubmissions.find((p) => p.id === submissionId);
     if (!sub) throw new Error('Payment submission not found.');
     if (sub.status !== 'Pending Verification') {
@@ -2208,6 +2239,15 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   ): Promise<{ offlinePayment: OfflinePayment; receipt: FeeReceipt | null }> => {
     assertFinanceOperator(input.recordedByRole);
     const cleanAmount = roundCurrency(input.amount);
+    if (isSupabaseConfigured) {
+      const result=await runLivePayment('record_offline','off-'+crypto.randomUUID(),{
+        student_id:input.studentId,academic_session_id:input.academicSessionId,payment_method:input.paymentMethod,amount:cleanAmount,payment_date:input.paymentDate,
+        reference_number:input.referenceNumber,cheque_number:input.chequeNumber,bank_name:input.bankName,notes:input.notes,supporting_doc_url:input.supportingDocUrl,component_allocations:input.explicitAllocations||[]
+      });
+      if(!result.offlinePayment) throw new Error('Offline payment did not return a database record.');
+      await syncErpForRole(input.recordedByRole);
+      return {offlinePayment:result.offlinePayment,receipt:result.receipt};
+    }
     if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
       throw new Error('Offline payment amount must be greater than ₹0.');
     }
@@ -2432,6 +2472,11 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     actorRole: UserRole
   ): Promise<FeeReceipt | null> => {
     assertFinanceOperator(actorRole);
+    if(isSupabaseConfigured) {
+      const result=await runLivePayment(nextStatus==='Cleared'?'clear_cheque':'bounce_cheque',offlinePaymentId,{notes});
+      await syncErpForRole(actorRole);
+      return result.receipt;
+    }
     const existing = data.offlinePayments.find((o) => o.id === offlinePaymentId);
     if (!existing) throw new Error('Cheque record not found.');
     if (existing.payment_method !== 'Cheque') throw new Error('Selected payment is not a cheque.');
@@ -3133,6 +3178,8 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       throw new Error('Only Admin or Super Admin can reset demo workspace data.');
     }
     const fresh = await schoolRepository.resetDemoWorkspace();
+    localStorage.removeItem('ris_demo_managed_logins_v2');
+    localStorage.removeItem('ris_unified_admission_draft_v1');
     setData(fresh);
     recordAudit(
       actorEmail,
@@ -3527,11 +3574,8 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       cardUid: params.cardUid,
       notes: params.notes,
     });
+    await schoolRepository.syncTableUpsert('rfid_cards', createdCard as unknown as Record<string, unknown>);
     setData((prev) => ({ ...prev, rfidCards: nextCards }));
-    await schoolRepository.syncTableUpsert(
-      'rfid_cards',
-      createdCard as unknown as Record<string, unknown>
-    );
     recordAudit(
       params.actorEmail,
       params.actorRole,
@@ -4941,6 +4985,15 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       throw new Error(uniqueCheck.errors.join(' '));
     }
 
+    if (!student.date_of_birth || !student.email?.trim()) throw new Error('Date of birth and the student login email are required.');
+    if (isSupabaseConfigured) {
+      const result = await inviteAccount({...student,role:'student',identifier:admissionNo,parent_id:parentId,guardian_name:parentName || student.guardian_name,guardian_email:parentEmail,guardian_phone:parentPhone});
+      if(!result.record || !result.linked_entity_id) throw new Error('The student record was not returned by the account service.');
+      const record = {...result.record,is_sample:false} as unknown as StudentRecord;
+      recentStudents.current.set(record.id,record);
+      await syncErpForRole(actorRole);
+      return record;
+    }
     const now = new Date().toISOString();
     const activeSessionId =
       student.academic_session_id ||
@@ -4950,7 +5003,7 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const newStudent: StudentRecord = {
       ...student,
-      id: student.id || `stu-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: student.id || crypto.randomUUID(),
       user_id: null,
       admission_number: admissionNo,
       academic_session_id: activeSessionId,
@@ -4966,6 +5019,8 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updated_at: now,
     };
 
+    newStudent.user_id = createDemoLogin({role:'student',email:newStudent.email,full_name:newStudent.full_name,identifier:newStudent.admission_number,linked_entity_id:newStudent.id},actorRole,actorName).id;
+    newStudent.account_status = 'Active';
     const enrollment: StudentEnrollmentRecord = {
       id: `enr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       student_id: newStudent.id,
@@ -5207,6 +5262,14 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       throw new Error(uniqueCheck.errors.join(' '));
     }
 
+    if (!teacher.email?.trim()) throw new Error('Teacher email is required.');
+    if (assignedSectionIds?.some(a=>!a.subject_id)) throw new Error('Select a subject for each assigned section.');
+    if(isSupabaseConfigured) {
+      const result=await inviteAccount({...teacher,role:'teacher',identifier:empId,assignments:assignedSectionIds||[]});
+      if(!result.record || !result.linked_entity_id) throw new Error('The teacher record was not returned by the account service.');
+      await syncErpForRole(actorRole);
+      return {...result.record,is_sample:false,attendance_status_today:'Present'} as unknown as TeacherRecord;
+    }
     const now = new Date().toISOString();
     const newTeacher: TeacherRecord = {
       ...teacher,
@@ -5225,6 +5288,8 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updated_at: now,
     };
 
+    newTeacher.user_id = createDemoLogin({role:'teacher',email:newTeacher.email,full_name:newTeacher.full_name,identifier:newTeacher.employee_id,linked_entity_id:newTeacher.id},actorRole,actorName).id;
+    newTeacher.account_status = 'Active';
     const newAssignments: TeacherAssignment[] = (assignedSectionIds || []).map((asg, i) => ({
       id: `ta-${Date.now()}-${i}`,
       teacher_id: newTeacher.id,
@@ -5385,6 +5450,7 @@ export const SchoolDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
     }
 
+    if(isSupabaseConfigured) await manageAccounts({action:'initiate_password_reset',target_email:targetEmail,target_role:targetRole});
     appendAccountAudit({
       actor_id: actorId,
       actor_email: actorEmail,

@@ -69,7 +69,7 @@ export const TeacherAllocationMatrix: React.FC<{
       (ta) => ta.section_id === sec.id && ta.subject_id === quickForm.subjectId
     );
     const record: TeacherAssignment = {
-      id: existing?.id || `ta-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: existing?.id || crypto.randomUUID(),
       teacher_id: quickForm.teacherId,
       class_id: sec.class_id,
       section_id: sec.id,
@@ -108,7 +108,7 @@ export const TeacherAllocationMatrix: React.FC<{
       return;
     }
     await upsertTeacherAssignment({
-      id: assignmentId || `ta-${sectionId}-${subjectId}-${Date.now()}`,
+      id: assignmentId || crypto.randomUUID(),
       teacher_id: teacherId,
       class_id: classId,
       section_id: sectionId,

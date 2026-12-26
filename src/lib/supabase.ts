@@ -11,6 +11,8 @@ export const isSupabaseConfigured = Boolean(
     supabaseAnonKey.length > 20
 );
 
+export const liveConfigurationInvalid = !isSupabaseConfigured && (metaEnv?.VITE_APP_MODE === 'production' || Boolean(supabaseUrl || supabaseAnonKey));
+
 export const SESSION_IDLE_TIMEOUT_SENSITIVE_MS = 30 * 60 * 1000; // 30 minutes
 export const SESSION_IDLE_TIMEOUT_STANDARD_MS = 2 * 60 * 60 * 1000; // 2 hours
 export const SENSITIVE_ROLES = ['super_admin', 'admin', 'accountant', 'principal'] as const;

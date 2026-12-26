@@ -22,9 +22,9 @@ export const PageTransition: React.FC<{ children: React.ReactNode; routeKey?: st
   return (
     <motion.div
       key={routeKey}
-      initial={{ opacity: 0, y: 8 }}
+      initial={{ opacity: 0, y: 5 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: EASE_CURVE }}
+      transition={{ duration: 0.22, ease: EASE_CURVE }}
     >
       {children}
     </motion.div>
@@ -42,10 +42,10 @@ export const ScrollReveal: React.FC<{
   }
   return (
     <motion.div
-      initial={{ opacity: 0, y: 18 }}
+      initial={{ opacity: 0, y: 12 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.15 }}
-      transition={{ duration: 0.45, delay, ease: EASE_CURVE }}
+      transition={{ duration: 0.36, delay, ease: EASE_CURVE }}
       className={className}
     >
       {children}
@@ -144,7 +144,7 @@ export const ParallaxHeroMedia: React.FC<{
     target: ref,
     offset: ['start start', 'end start'],
   });
-  const y = useTransform(scrollYProgress, [0, 1], ['0%', '14%']);
+  const y = useTransform(scrollYProgress, [0, 1], ['0%', '8%']);
 
   return (
     <div ref={ref} className={`relative overflow-hidden ${className}`}>

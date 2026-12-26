@@ -204,13 +204,13 @@ CREATE POLICY "managed_documents_owner_read" ON public.managed_documents
   FOR SELECT TO authenticated
   USING (
     public.current_user_role() IN ('super_admin', 'admin', 'principal')
-    OR entity_id::text IN (
+    OR owner_id::text IN (
       public.current_student_id(),
       public.current_teacher_id(),
       public.current_employee_id()
     )
-    OR (entity_type = 'student' AND public.is_parent_of_student(entity_id::text))
-    OR (public.current_user_role() = 'accountant' AND entity_type IN ('invoice', 'expense', 'payroll'))
+    OR (owner_type = 'student' AND public.is_parent_of_student(owner_id::text))
+    OR (public.current_user_role() = 'accountant' AND owner_type = 'institution' AND category IN ('invoice', 'expense', 'payroll'))
   );
 
 ALTER TABLE IF EXISTS public.document_activity_logs ENABLE ROW LEVEL SECURITY;
@@ -589,18 +589,18 @@ AS $$
       AND paid_at::date BETWEEN p_date_from AND p_date_to
   ),
   pend AS (
-    SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS amt
+    SELECT COALESCE(SUM(base_amount + late_fee_amount - discount_amount - amount_paid), 0) AS amt
     FROM public.student_fee_assignments
     WHERE public.current_user_role() IN ('super_admin', 'accountant', 'principal')
       AND due_date BETWEEN p_date_from AND p_date_to
-      AND (amount_due - amount_paid) > 0
+      AND (base_amount + late_fee_amount - discount_amount - amount_paid) > 0
   ),
   exp AS (
     SELECT COALESCE(SUM(amount), 0) AS amt
     FROM public.expenses
     WHERE public.current_user_role() IN ('super_admin', 'accountant', 'principal')
       AND expense_date BETWEEN p_date_from AND p_date_to
-      AND status = 'Approved'
+      AND approval_status = 'Approved'
   )
   SELECT
     col.amt AS total_collected,
@@ -629,7 +629,7 @@ AS $$
     MIN(m.marks_obtained)::numeric AS lowest_marks
   FROM public.marks m
   WHERE public.current_user_role() IN ('super_admin', 'admin', 'principal', 'teacher')
-    AND m.exam_id::text = p_exam_id
+    AND m.examination_id::text = p_exam_id
   GROUP BY m.subject_id;
 $$;
 
@@ -638,7 +638,7 @@ CREATE INDEX IF NOT EXISTS idx_students_class_section_active ON public.students 
 CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON public.attendance (student_id, date DESC);
 CREATE INDEX IF NOT EXISTS idx_attendance_date_status ON public.attendance (date DESC, status);
 CREATE INDEX IF NOT EXISTS idx_period_att_class_section_date ON public.period_attendance (class_id, section_id, date DESC);
-CREATE INDEX IF NOT EXISTS idx_marks_exam_student_subject ON public.marks (exam_id, student_id, subject_id);
+CREATE INDEX IF NOT EXISTS idx_marks_exam_student_subject ON public.marks (examination_id, student_id, subject_id);
 CREATE INDEX IF NOT EXISTS idx_fee_assignments_student_due ON public.student_fee_assignments (student_id, due_date, status);
 CREATE INDEX IF NOT EXISTS idx_payment_submissions_status_created ON public.payment_submissions (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_rfid_events_card_ts ON public.rfid_attendance_events (card_uid, event_timestamp DESC);
