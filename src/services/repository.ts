@@ -1,3 +1,4 @@
+import { mapLiveReceipt, mapLiveTransaction } from './livePayments';
 import { INITIAL_SCHOOL_DATA } from '../data/verifiedDefaults';
 import { DbOperationError, isSupabaseConfigured, supabase } from '../lib/supabase';
 import { canRoleAccessAccounting } from './accountingEngine';
@@ -316,9 +317,19 @@ export function paginateLocalRows<T>(
   };
 }
 
+// Only public CMS content may be present before authenticated ERP reads.
+export function withoutPrivateRecords(snapshot: SchoolDatabaseSnapshot): SchoolDatabaseSnapshot {
+  const publicFields=new Set(['programmes','facilities','events','announcements','galleryCategories','galleryImages','faculty','testimonials','achievements','disclosures','calendar']);
+  const next=clone(snapshot);
+  for(const key of Object.keys(next)) {
+    const value=(next as unknown as Record<string,unknown>)[key];
+    if(Array.isArray(value)&&!publicFields.has(key)) (next as unknown as Record<string,unknown>)[key]=[];
+  }
+  return next;
+}
 export const schoolRepository = {
   async fetchPublicSnapshot(): Promise<SchoolDatabaseSnapshot> {
-    const base = clone(INITIAL_SCHOOL_DATA);
+    const base = isSupabaseConfigured ? withoutPrivateRecords(INITIAL_SCHOOL_DATA) : clone(INITIAL_SCHOOL_DATA);
     if (!isSupabaseConfigured || !supabase) {
       const demoSnapshot = await loadDemoSnapshot();
       inMemoryAdmissionEnquiries = clone(demoSnapshot.admissionEnquiries);
@@ -362,7 +373,11 @@ export const schoolRepository = {
 
     return {
       ...base,
-      settings: (settingsRes.data as SchoolSettings | null) || base.settings,
+      settings: settingsRes.data ? {...base.settings,...settingsRes.data,
+        home_content:{...base.settings.home_content,...settingsRes.data.home_content},
+        vision_mission:{...base.settings.vision_mission,...settingsRes.data.vision_mission},
+        admissions_config:{...base.settings.admissions_config,...settingsRes.data.admissions_config},
+        social_links:{...base.settings.social_links,...settingsRes.data.social_links}} as SchoolSettings : base.settings,
       principal: (principalRes.data as PrincipalMessage | null) || base.principal,
       programmes:
         programmesRes.data && programmesRes.data.length > 0
@@ -378,22 +393,10 @@ export const schoolRepository = {
         galleryCatsRes.data && galleryCatsRes.data.length > 0
           ? galleryCatsRes.data
           : base.galleryCategories,
-      galleryImages:
-        galleryImgsRes.data && galleryImgsRes.data.length > 0
-          ? (galleryImgsRes.data as GalleryImage[])
-          : base.galleryImages,
-      faculty:
-        facultyRes.data && facultyRes.data.length > 0
-          ? (facultyRes.data as FacultyProfile[])
-          : base.faculty,
-      testimonials:
-        testimonialsRes.data && testimonialsRes.data.length > 0
-          ? (testimonialsRes.data as TestimonialItem[])
-          : base.testimonials,
-      achievements:
-        achievementsRes.data && achievementsRes.data.length > 0
-          ? (achievementsRes.data as AchievementItem[])
-          : base.achievements,
+      galleryImages: (galleryImgsRes.data as GalleryImage[] | null) || [],
+      faculty: (facultyRes.data as FacultyProfile[] | null) || [],
+      testimonials: (testimonialsRes.data as TestimonialItem[] | null) || [],
+      achievements: (achievementsRes.data as AchievementItem[] | null) || [],
       disclosures:
         disclosuresRes.data && disclosuresRes.data.length > 0
           ? (disclosuresRes.data as DisclosureDocument[])
@@ -480,6 +483,17 @@ export const schoolRepository = {
         ? attendanceQuery.gte('date', filters.dateFrom)
         : attendanceQuery;
 
+      const readDirectory=async(table:'students'|'parents'|'student_parents')=>{
+        const rows:unknown[]=[];
+        for(let from=0;;from+=500){
+          let query=supabase!.from(table).select('*').order('id').range(from,from+499);
+          if(table==='students'&&filters.classId)query=query.eq('class_id',filters.classId);
+          const result=await query;
+          if(result.error) return result;
+          rows.push(...(result.data||[]));
+          if((result.data||[]).length<500)return {...result,data:rows};
+        }
+      };
       const [
         classesRes,
         sectionsRes,
@@ -505,12 +519,10 @@ export const schoolRepository = {
         supabase.from('classes').select('*').order('display_order', { ascending: true }),
         supabase.from('sections').select('*'),
         supabase.from('subjects').select('*'),
-        filters.classId
-          ? supabase.from('students').select('*').eq('class_id', filters.classId)
-          : supabase.from('students').select('*'),
+        readDirectory('students'),
         supabase.from('teachers').select('*'),
-        supabase.from('parents').select('*'),
-        supabase.from('student_parents').select('*'),
+        readDirectory('parents'),
+        readDirectory('student_parents'),
         supabase.from('teacher_assignments').select('*'),
         supabase.from('timetable').select('*').order('period_number', { ascending: true }),
         supabase.from('timetable_constraints').select('*').limit(1).maybeSingle(),
@@ -573,6 +585,7 @@ export const schoolRepository = {
         receiptsRes,
         refundsRes,
         remindersRes,
+        ledgerRes,
       ] = await Promise.all([
         supabase.from('academic_sessions').select('*').order('start_date', { ascending: true }),
         supabase.from('upi_payment_configs').select('*'),
@@ -587,6 +600,7 @@ export const schoolRepository = {
         supabase.from('fee_receipts').select('*').order('created_at', { ascending: false }).limit(limit),
         supabase.from('refund_requests').select('*').order('created_at', { ascending: false }).limit(limit),
         supabase.from('fee_reminders').select('*').order('created_at', { ascending: false }).limit(limit),
+        supabase.from('payment_transactions').select('*').order('created_at',{ascending:false}).limit(limit),
       ]);
 
       const setIf = <K extends keyof SchoolDatabaseSnapshot>(
@@ -605,7 +619,8 @@ export const schoolRepository = {
       setIf('discounts', unwrapQuery('finance', 'discounts_concessions', discountsRes, errors) as DiscountConcession[] | undefined);
       setIf('paymentSubmissions', unwrapQuery('finance', 'payment_submissions', submissionsPayRes, errors) as PaymentSubmission[] | undefined);
       setIf('offlinePayments', unwrapQuery('finance', 'offline_payments', offlinePayRes, errors) as OfflinePayment[] | undefined);
-      setIf('feeReceipts', unwrapQuery('finance', 'fee_receipts', receiptsRes, errors) as FeeReceipt[] | undefined);
+      setIf('feeReceipts', (unwrapQuery('finance','fee_receipts',receiptsRes,errors) as Record<string,unknown>[]|undefined)?.map(mapLiveReceipt));
+      setIf('paymentTransactions',(unwrapQuery('finance','payment_transactions',ledgerRes,errors) as Record<string,unknown>[]|undefined)?.map(mapLiveTransaction));
       setIf('refundRequests', unwrapQuery('finance', 'refund_requests', refundsRes, errors) as RefundRequest[] | undefined);
       setIf('feeReminders', unwrapQuery('finance', 'fee_reminders', remindersRes, errors) as FeeReminder[] | undefined);
 
@@ -1165,7 +1180,26 @@ export const schoolRepository = {
   // Generic Supabase table upsert helper for ERP entities
   async syncTableUpsert<T extends Record<string, unknown>>(table: string, record: T): Promise<void> {
     if (!isSupabaseConfigured || !supabase) return;
-    const { error } = await supabase.from(table).upsert(record);
+    // The demo domain objects carry display-only flags; live DB rows do not.
+    const row: Record<string,unknown> = {...record};
+    if (['students','teachers','parents','employees'].includes(table)) {
+      delete row.is_sample;
+      delete row.attendance_status_today;
+      delete row.role_override;
+      if (['students','teachers'].includes(table)) {
+        delete row.created_by_id;
+        delete row.must_change_password;
+        if (typeof row.account_status==='string') {
+          const status=row.account_status.toLowerCase();
+          row.account_status=status==='inactive'?'deactivated':(table==='students'&&status==='invited'?'active':status);
+        }
+      }
+    }
+    if(table==='payment_submissions') {
+      if(row.verified_at==='') row.verified_at=null;
+      delete row.locked_at; delete row.payment_transaction_id;
+    }
+    const { error } = await supabase.from(table).upsert(row);
     if (error) throw new Error(error.message);
   },
 

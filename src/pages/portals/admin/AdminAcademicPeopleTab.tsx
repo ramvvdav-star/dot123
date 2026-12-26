@@ -882,7 +882,7 @@ export const AdminAcademicPeopleTab: React.FC<{
             e.preventDefault();
             if (!newClassName.trim()) return;
             await upsertClass({
-              id: `cls-${Date.now()}`,
+              id: crypto.randomUUID(),
               name: newClassName.trim(),
               academic_year: '2026-27',
               display_order: data.classes.length + 1,
@@ -923,7 +923,7 @@ export const AdminAcademicPeopleTab: React.FC<{
           onSubmit={async (e) => {
             e.preventDefault();
             await upsertSection({
-              id: `sec-${Date.now()}`,
+              id: crypto.randomUUID(),
               class_id: newSection.class_id,
               name: newSection.name.trim(),
               class_teacher_id: data.teachers[0]?.id || null,
@@ -978,7 +978,7 @@ export const AdminAcademicPeopleTab: React.FC<{
             e.preventDefault();
             if (!newSubject.name.trim()) return;
             await upsertSubject({
-              id: `sub-${Date.now()}`,
+              id: crypto.randomUUID(),
               class_id: newSubject.class_id,
               name: newSubject.name.trim(),
               code: newSubject.code.trim() || 'SUB',
@@ -1042,7 +1042,7 @@ export const AdminAcademicPeopleTab: React.FC<{
             ...newSlot,
           });
           await upsertTeacherAssignment({
-            id: `ta-${Date.now()}`,
+            id: crypto.randomUUID(),
             teacher_id: newSlot.teacher_id,
             class_id: newSlot.class_id,
             section_id: newSlot.section_id,

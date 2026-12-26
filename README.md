@@ -11,7 +11,7 @@ Built with **React**, **TypeScript**, **Vite (`vite-plugin-pwa`)**, **Tailwind C
 ```bash
 git clone <your-github-repo-url>
 cd royal-international-school
-npm install
+npm ci
 cp .env.example .env.local
 npm run dev
 ```
@@ -38,7 +38,10 @@ When `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are omitted, the applicati
    7. `supabase/migrations/20261225_hierarchical_rbac_immutable_ledger.sql` — Append-only `payment_transactions` ledger, immutability triggers, maker-checker `financial_adjustments`, `account_audit_logs`
    8. `supabase/migrations/20261226_centralized_profiles_rls_and_history.sql` — Career history, remarks, strict payroll isolation
    9. `supabase/migrations/20261227_hardening_idempotency_and_rfid_pipeline.sql` — Corrected `rfid_attendance_events` indexes, `notification_deliveries`, aligned status/payment-source CHECK constraints, active-account helper & RPC tightening
-   10. `supabase/migrations/20261228_master_upgrade_ptm_complaints_cashbook_rls.sql` — `ptm_bookings`, `parent_complaints`, immutable `cashbook_closings`, maker-checker `rfid_correction_requests`, active-account RLS helpers, and composite indexes
+   10. `supabase/migrations/20261228_master_upgrade_ptm_complaints_cashbook_rls.sql` — PTM, complaints, cashbook and active-account policies.
+   11. `supabase/migrations/20261229_fix_notification_privacy_rls.sql` — Individual notification isolation.
+   12. `supabase/migrations/20261230_atomic_manual_payments.sql` — Transactional UPI verification, offline fee collection, cheque clearance, receipt/ledger persistence and active-role/notification isolation.
+   13. `supabase/migrations/20261231_core_portal_rls.sql` — Core portal data access policies for family links, teacher assignments, homework, timetable and marks.
 3. Configure Storage buckets:
    - Public CMS buckets: `school-media`, `disclosure-docs`, `academic-materials`
    - Private buckets (short-lived signed URLs): `payment-screenshots`, `student-documents`
@@ -103,9 +106,10 @@ In Production Mode (`VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY` configured), 
 
 ## 4. Environment Variables
 
-Set these in `.env.local` locally and in **Vercel -> Project Settings -> Environment Variables**:
+Set these in `.env.local` locally and in **Vercel -> Project Settings -> Environment Variables** for real school records. Set all three production settings together. Missing or partial settings in production fail closed rather than exposing the demo.
 
 ```env
+VITE_APP_MODE=production
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-public-key
 VITE_SITE_URL=https://royalinternationalschooldelhi.in
@@ -130,3 +134,12 @@ See **`docs/IMPLEMENTATION_AND_SECURITY_REPORT.md`** for:
 3. Replace sample profiles/records in `/portal/super-admin` and upload the verified school UPI QR code in `/portal/accountant`.
 4. Confirm phone (`9899108506`), email (`rylintlschool@gmail.com`), fee structures, and office timings with school management.
 5. Verify RLS isolation by signing into separate accounts across all 9 roles on `/login`.
+
+## Final hardening branch
+
+- Super Admin → People & Admissions → Accounts & Users → New Other Account creates Principal, Accountant, Administrator, Super Admin, Parent, Librarian or Employee accounts according to the role matrix. Student and Teacher keep their dedicated forms. Demo accounts are synthetic browser-only accounts; live accounts receive Supabase Auth invitations.
+- Super Admin → Command Centre → Website & Content provides editable public school details, home hero and introduction, logo, hero image, principal portrait, vision/mission, admissions copy, events, gallery, notices and faculty. Preview / publish uses the existing school design.
+- Test before production: `npm ci`, `npm run lint`, `npm test`, `npm run test:database`, `npm run build`. The isolated PostgreSQL test stubs Supabase's Auth/Storage platform while exercising the real schema/migrations and manual fee RPCs.
+- Vercel: import this branch, Vite preset, build `npm run build`, output `dist`. Cloudflare Pages: same install/build/output; SPA redirects and headers are included in public assets. Do not put service-role keys into frontend variables.
+- For existing Supabase databases, back up staging first; do not blindly rerun the base schema or historical migrations. Apply the new migration after verifying the previous migrations were successfully installed. For a new project, install the full ordered chain. Deploy the updated `manage-accounts` function with allowed origins and SITE_URL, configure invite/recovery redirect URLs and SMTP, and bootstrap the first owner account.
+- A live launch still requires a staging Supabase project with true Auth, RLS and Storage verification, verified school content and fee structures, provider credentials, RFID physical tests, backup/restore test, security review and concurrent load testing. Never enter actual student information in a demo.

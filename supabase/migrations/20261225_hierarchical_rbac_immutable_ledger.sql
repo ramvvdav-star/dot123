@@ -444,7 +444,7 @@ CREATE TRIGGER trg_append_only_account_audit
 DROP TRIGGER IF EXISTS trg_append_only_accounting_audit ON public.accounting_audit_logs;
 CREATE TRIGGER trg_append_only_accounting_audit
   BEFORE UPDATE OR DELETE ON public.accounting_audit_logs
-  FOR EACH ROW EXECUTE FUNCTION public.enforce_append_only_accounting_audit();
+  FOR EACH ROW EXECUTE FUNCTION public.enforce_append_only_audit();
 
 -- ============================================================================
 -- SECTION 4: STRICT ROW LEVEL SECURITY (RLS) & ANTI-PRIVILEGE-ESCALATION

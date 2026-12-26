@@ -46,6 +46,19 @@ export const AdminWebsiteCmsTab: React.FC<{
   const [settingsDraft, setSettingsDraft] = useState<SchoolSettings>(data.settings);
   const [principalDraft, setPrincipalDraft] = useState<PrincipalMessage>(data.principal);
   const [showCmsPreview, setShowCmsPreview] = useState(false);
+  const [uploadingIdentity, setUploadingIdentity] = useState(false);
+  const [identityError, setIdentityError] = useState('');
+  const [publishingIdentity, setPublishingIdentity] = useState(false);
+  const uploadIdentity = async (field:'logo'|'hero'|'principal', file:File) => {
+    setUploadingIdentity(true);setIdentityError('');
+    try {
+      const url=await schoolRepository.uploadFile('school-media',file);
+      if(field==='logo') setSettingsDraft(prev=>({...prev,logo_url:url}));
+      if(field==='hero') setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,heroImageUrl:url}}));
+      if(field==='principal') setPrincipalDraft(prev=>({...prev,portrait_url:url}));
+    }catch(e){setIdentityError(e instanceof Error?e.message:'Photo upload failed.');}
+    finally{setUploadingIdentity(false);}
+  };
   const [cmsSubTab, setCmsSubTab] = useState<
     'identity' | 'notices' | 'events_gallery' | 'faculty'
   >('identity');
@@ -80,6 +93,7 @@ export const AdminWebsiteCmsTab: React.FC<{
     caption: '',
     image_url: '',
   });
+  const [galleryConsent,setGalleryConsent]=useState(false);
 
   const [newFaculty, setNewFaculty] = useState({
     name: '',
@@ -120,7 +134,7 @@ export const AdminWebsiteCmsTab: React.FC<{
             e.preventDefault();
             if (!broadcast.subject.trim() || !broadcast.body.trim()) return;
             await sendMessage({
-              id: `msg-${Date.now()}`,
+              id: crypto.randomUUID(),
               sender_name: user?.fullName || 'School Administration',
               sender_role: 'admin',
               recipient_role: broadcast.target_role,
@@ -132,7 +146,7 @@ export const AdminWebsiteCmsTab: React.FC<{
               created_at: new Date().toISOString(),
             });
             await pushNotification({
-              id: `not-bc-${Date.now()}`,
+              id: crypto.randomUUID(),
               target_role: broadcast.target_role,
               target_user_id: null,
               category: 'Notice',
@@ -387,9 +401,15 @@ export const AdminWebsiteCmsTab: React.FC<{
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await saveSettings(settingsDraft);
-            await savePrincipal(principalDraft);
-            notify('School settings, admissions banner & principal details published.');
+            if(publishingIdentity||uploadingIdentity)return;
+            setPublishingIdentity(true);setIdentityError('');
+            try {
+              await saveSettings(settingsDraft);
+              await savePrincipal(principalDraft);
+              recordAudit(user?.email||'',user?.role||'admin','Publish Website Content','school_settings','Updated public school information and media.');
+              notify('School settings, admissions banner & principal details published.');
+            } catch(err) {setIdentityError(err instanceof Error?err.message:'Publication failed. Check the status before retrying.');}
+            finally{setPublishingIdentity(false);}
           }}
           className="bg-white border border-[#0F294A]/12 rounded-2xl p-6 space-y-4 text-xs"
         >
@@ -485,6 +505,24 @@ export const AdminWebsiteCmsTab: React.FC<{
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-stone-200 pt-4">
+            {([{key:'tagline',label:'School tagline'},{key:'alt_headline',label:'School motto'},{key:'address_line',label:'School address'},{key:'city',label:'City'},{key:'state',label:'State'},{key:'postal_code',label:'Postal code'},{key:'office_hours',label:'Office hours'},{key:'seo_title',label:'Search engine title'},{key:'seo_description',label:'Search engine description'}] as const).map(f=><label key={f.key} className="font-semibold text-[#525B66]">{f.label}<input value={settingsDraft[f.key]} onChange={e=>setSettingsDraft(prev=>({...prev,[f.key]:e.target.value}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>)}
+            <label className="font-semibold text-[#525B66]">Hero subtitle<textarea rows={2} value={settingsDraft.home_content.heroSubheading} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,heroSubheading:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Introduction heading<input value={settingsDraft.home_content.introHeading} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,introHeading:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="sm:col-span-2 font-semibold text-[#525B66]">Introduction paragraphs (one per line)<textarea rows={5} value={settingsDraft.home_content.introParagraphs.join('\n')} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,introParagraphs:e.target.value.split('\n')}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Admissions call to action<input value={settingsDraft.home_content.admissionsCtaHeading} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,admissionsCtaHeading:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Admissions description<textarea rows={3} value={settingsDraft.home_content.admissionsCtaDescription} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,admissionsCtaDescription:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Vision<textarea rows={3} value={settingsDraft.vision_mission.vision} onChange={e=>setSettingsDraft(prev=>({...prev,vision_mission:{...prev.vision_mission,vision:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Mission<textarea rows={3} value={settingsDraft.vision_mission.mission} onChange={e=>setSettingsDraft(prev=>({...prev,vision_mission:{...prev.vision_mission,mission:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Admissions welcome text<textarea rows={3} value={settingsDraft.admissions_config.welcomeText} onChange={e=>setSettingsDraft(prev=>({...prev,admissions_config:{...prev.admissions_config,welcomeText:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+            <label className="font-semibold text-[#525B66]">Admissions eligibility<textarea rows={3} value={settingsDraft.admissions_config.eligibilityNote} onChange={e=>setSettingsDraft(prev=>({...prev,admissions_config:{...prev.admissions_config,eligibilityNote:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+          </div>
+          <fieldset className="border-t border-stone-200 pt-4 grid grid-cols-1 sm:grid-cols-3 gap-4"><legend className="font-semibold text-[#0F294A]">Public media library (JPG, PNG, WebP; maximum 5 MB)</legend>
+            {([{key:'logo',label:'School logo',url:settingsDraft.logo_url},{key:'hero',label:'Homepage hero image',url:settingsDraft.home_content.heroImageUrl},{key:'principal',label:'Principal portrait',url:principalDraft.portrait_url}] as const).map(f=><div key={f.key} className="rounded-xl border border-stone-200 p-3 space-y-2"><label className="font-semibold text-[#0F294A]">{f.label}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingIdentity||publishingIdentity} className="block w-full mt-2 text-xs" onChange={e=>{const file=e.target.files?.[0];if(file)void uploadIdentity(f.key,file);}}/></label>{f.url&&<img src={f.url} alt={f.label+' preview'} className="h-24 w-full object-contain bg-stone-100 rounded-lg"/>}<button type="button" className="text-xs underline" onClick={()=>{if(f.key==='logo')setSettingsDraft(prev=>({...prev,logo_url:''}));if(f.key==='hero')setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,heroImageUrl:''}}));if(f.key==='principal')setPrincipalDraft(prev=>({...prev,portrait_url:''}));}}>Restore default / remove</button></div>)}
+            <label className="sm:col-span-3 font-semibold text-[#525B66]">Hero image description (accessibility)<input value={settingsDraft.home_content.heroImageAlt||''} onChange={e=>setSettingsDraft(prev=>({...prev,home_content:{...prev.home_content,heroImageAlt:e.target.value}}))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[#0F294A]/20"/></label>
+          </fieldset>
+          {uploadingIdentity&&<p role="status">Uploading photo…</p>}
+          {identityError&&<p role="alert" className="text-red-700">{identityError}</p>}
           <div>
             <label className="block font-semibold text-[#525B66] mb-1">
               Principal&apos;s Welcome Message
@@ -509,10 +547,10 @@ export const AdminWebsiteCmsTab: React.FC<{
               {showCmsPreview ? 'Hide Live Draft Preview' : 'Preview Before Publishing'}
             </button>
             <button
-              type="submit"
-              className="px-5 py-2.5 rounded-lg bg-[#0F294A] text-white font-semibold hover:bg-[#1B4170] cursor-pointer"
+              type="submit" disabled={publishingIdentity||uploadingIdentity}
+              className="px-5 py-2.5 rounded-lg bg-[#0F294A] text-white font-semibold hover:bg-[#1B4170] cursor-pointer disabled:opacity-50"
             >
-              Publish Website Changes
+              {publishingIdentity?"Publishing…":"Publish Website Changes"}
             </button>
           </div>
 
@@ -554,7 +592,7 @@ export const AdminWebsiteCmsTab: React.FC<{
               e.preventDefault();
               if (!newNotice.title.trim()) return;
               const item: Announcement = {
-                id: `ann-${Date.now()}`,
+                id: crypto.randomUUID(),
                 title: newNotice.title.trim(),
                 category: newNotice.category,
                 published_at: newNotice.published_at,
@@ -670,7 +708,7 @@ export const AdminWebsiteCmsTab: React.FC<{
                 e.preventDefault();
                 if (!newEvent.title.trim()) return;
                 const ev: SchoolEvent = {
-                  id: `evt-${Date.now()}`,
+                  id: crypto.randomUUID(),
                   title: newEvent.title.trim(),
                   category: newEvent.category,
                   event_date: newEvent.event_date,
@@ -741,9 +779,9 @@ export const AdminWebsiteCmsTab: React.FC<{
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!newPhoto.title.trim() || !newPhoto.image_url) return;
+                if (!newPhoto.title.trim() || !newPhoto.image_url || !galleryConsent) return;
                 const img: GalleryImage = {
-                  id: `gal-${Date.now()}`,
+                  id: crypto.randomUUID(),
                   category_id: null,
                   category_name: newPhoto.category_name,
                   title: newPhoto.title.trim(),
@@ -757,6 +795,7 @@ export const AdminWebsiteCmsTab: React.FC<{
                 };
                 await saveGalleryImage(img);
                 setNewPhoto({ title: '', category_name: 'Campus', caption: '', image_url: '' });
+                setGalleryConsent(false);
                 notify('Gallery photo added.');
               }}
               className="space-y-2.5"
@@ -784,6 +823,7 @@ export const AdminWebsiteCmsTab: React.FC<{
                   }}
                 />
               </label>
+              <label className="flex items-start gap-2 text-xs font-semibold text-[#525B66]"><input required type="checkbox" checked={galleryConsent} onChange={e=>setGalleryConsent(e.target.checked)}/>I confirm permission to publish this photo publicly, including consent for any identifiable children.</label>
               <button
                 type="submit"
                 className="block px-4 py-2 rounded-lg bg-[#0F294A] text-white font-semibold cursor-pointer"
@@ -816,7 +856,7 @@ export const AdminWebsiteCmsTab: React.FC<{
               e.preventDefault();
               if (!newFaculty.name.trim()) return;
               const fac: FacultyProfile = {
-                id: `fac-${Date.now()}`,
+                id: crypto.randomUUID(),
                 ...newFaculty,
                 photo_url: '',
                 is_sample: false,

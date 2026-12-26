@@ -1,3 +1,4 @@
+import { findDemoLogin, manageAccounts } from '../services/accountProvisioning';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient, User as SupabaseUser } from '@supabase/supabase-js';
 import {
@@ -110,7 +111,7 @@ export async function resolveAuthenticatedPortalUser(
 ): Promise<PortalUser> {
   const { data: profile, error: profileError } = await client
     .from('profiles')
-    .select('full_name, role, is_active')
+    .select('full_name, role, is_active, account_status, must_change_password')
     .eq('id', sessionUser.id)
     .maybeSingle();
 
@@ -120,7 +121,7 @@ export async function resolveAuthenticatedPortalUser(
   if (!profile) {
     throw new Error('User profile not found in school directory. Contact school administration.');
   }
-  if (!profile.is_active) {
+  if (!profile.is_active || ['suspended','deactivated'].includes(String(profile.account_status).toLowerCase())) {
     throw new Error('This account has been deactivated by school administration.');
   }
 
@@ -271,7 +272,11 @@ function buildDemoPortalUser(
   mode: 'sandbox' | 'session_passphrase',
   overrideEmail?: string
 ): PortalUser {
-  const persona = SAMPLE_PERSONAS[role];
+  const registered = overrideEmail ? findDemoLogin(overrideEmail) : undefined;
+  const persona = registered
+    ? { id: registered.id, email: registered.email, fullName: registered.full_name, role: registered.role, linkedEntityId: registered.linked_entity_id || registered.id }
+    : SAMPLE_PERSONAS[role];
+  if (registered && registered.account_status !== 'active') throw new Error('This demo account is inactive.');
   const nowIso = new Date().toISOString();
   return {
     ...persona,
@@ -287,6 +292,8 @@ function buildDemoPortalUser(
 export function resolveDemoRoleFromIdentifier(identifier: string): UserRole | null {
   const q = identifier.trim().toLowerCase();
   if (!q) return null;
+  const registered = findDemoLogin(q);
+  if (registered) return registered.role;
   const entries = Object.entries(SAMPLE_PERSONAS) as Array<[UserRole, (typeof SAMPLE_PERSONAS)[UserRole]]>;
   for (const [role, persona] of entries) {
     if (
@@ -340,6 +347,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [sessionExpiredReason, setSessionExpiredReason] = useState<string | null>(null);
   const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(false);
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
+  const registeredClaims = React.useRef<Record<string, string>>({});
   const [claimedCredentials, setClaimedCredentials] = useState<
     Partial<Record<UserRole, { email: string; digest: string }>>
   >({});
@@ -399,6 +407,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
+        const { data: onboardingProfile } = await client.from('profiles').select('must_change_password').eq('id', sessionUser.id).maybeSingle();
+        if (onboardingProfile?.must_change_password) {
+          if (mounted) { setPasswordRecoveryMode(true); setUser(null); }
+          return;
+        }
         const resolved = await resolveAuthenticatedPortalUser(client, sessionUser);
 
         // Enforce idle timeout across browser reloads
@@ -510,6 +523,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(error?.message || 'Invalid email or password.');
     }
 
+    const {data:onboardingProfile}=await supabase.from('profiles').select('must_change_password').eq('id',data.user.id).maybeSingle();
+    if(onboardingProfile?.must_change_password) {
+      setPasswordRecoveryMode(true);
+      setUser(null);
+      return {user:null,mfaRequired:false};
+    }
     let portalUser: PortalUser;
     try {
       portalUser = await resolveAuthenticatedPortalUser(supabase, data.user, expectedRole);
@@ -666,7 +685,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw new Error(error.message);
+    await manageAccounts({ action: 'activate_account' });
     setPasswordRecoveryMode(false);
+    await supabase.auth.signOut({scope:'local'});
+    setUser(null);
   };
 
   const claimSessionCredentials = async (
@@ -676,6 +698,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ): Promise<PortalUser> => {
     if (isSupabaseConfigured) {
       throw new Error('Demo session credentials are disabled in Production Mode.');
+    }
+    const registered = findDemoLogin(email);
+    if (registered) {
+      if (registered.role !== role || registered.account_status !== 'active') throw new Error('Demo account is inactive or has the wrong role.');
+      const previous = registeredClaims.current[registered.id];
+      const digest = await digestCredentials(registered.email, passphrase);
+      if (previous && previous !== digest) throw new Error('Incorrect email or passphrase.');
+      if (passphrase.length < 8) throw new Error('Passphrase must be at least 8 characters long.');
+      registeredClaims.current[registered.id] = digest;
+      const loggedIn = buildDemoPortalUser(role, 'session_passphrase', registered.email);
+      setUser(loggedIn);
+      return loggedIn;
     }
     if (claimedCredentials[role]) {
       throw new Error(`A session passphrase is already claimed for ${role}.`);
@@ -704,6 +738,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured) {
       throw new Error('Demo passphrase sign-in is disabled in Production Mode.');
     }
+    if (findDemoLogin(email)) return claimSessionCredentials(role, email, passphrase);
     const claimed = claimedCredentials[role];
     if (!claimed) {
       throw new Error('No session credentials claimed for this role yet.');

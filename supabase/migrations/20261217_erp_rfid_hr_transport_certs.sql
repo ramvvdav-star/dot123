@@ -349,7 +349,7 @@ create policy "Admin manage employee attendance" on public.employee_attendance f
 create policy "Leave scoped read" on public.leave_applications for select using (
   public.current_user_role() in ('super_admin', 'admin', 'principal')
   or exists (select 1 from public.employees e where e.id = applicant_id and e.user_id = auth.uid())
-  or exists (select 1 from public.teachers t where t.id = applicant_id and t.user_id = auth.uid())
+  or exists (select 1 from public.teachers t where t.id::text = applicant_id and t.user_id = auth.uid())
 );
 create policy "Staff apply leave" on public.leave_applications for insert with check (
   public.current_user_role() in ('super_admin', 'admin', 'teacher', 'employee')

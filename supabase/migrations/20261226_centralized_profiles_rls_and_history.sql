@@ -72,7 +72,7 @@ CREATE INDEX IF NOT EXISTS idx_employee_remarks_staff
   ON public.employee_remarks (staff_type, staff_id, created_at DESC);
 
 -- 4. Safe directory view exposing non-confidential columns only
-CREATE OR REPLACE VIEW public.v_employee_directory_safe AS
+CREATE OR REPLACE VIEW public.v_employee_directory_safe WITH (security_invoker=true) AS
 SELECT
   e.id,
   e.user_id,
@@ -103,7 +103,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  SELECT COALESCE((SELECT role::text FROM public.profiles WHERE id = auth.uid()), '');
+  SELECT COALESCE((SELECT role::text FROM public.profiles WHERE id = auth.uid() AND is_active AND account_status='active'), '');
 $$;
 
 -- Employment History policies (append-only, hierarchical read)
@@ -114,7 +114,7 @@ CREATE POLICY emp_history_select ON public.employment_history
     public.current_actor_role() IN ('super_admin', 'admin', 'principal')
     OR EXISTS (
       SELECT 1 FROM public.teachers t
-      WHERE t.id = employment_history.staff_id AND t.user_id = auth.uid()
+      WHERE t.id::text = employment_history.staff_id AND t.user_id = auth.uid()
     )
     OR EXISTS (
       SELECT 1 FROM public.employees e
@@ -147,7 +147,7 @@ CREATE POLICY emp_remarks_select ON public.employee_remarks
       AND (
         EXISTS (
           SELECT 1 FROM public.teachers t
-          WHERE t.id = employee_remarks.staff_id AND t.user_id = auth.uid()
+          WHERE t.id::text = employee_remarks.staff_id AND t.user_id = auth.uid()
         )
         OR EXISTS (
           SELECT 1 FROM public.employees e
@@ -181,7 +181,7 @@ BEGIN
           public.current_actor_role() IN ('super_admin', 'accountant')
           OR EXISTS (
             SELECT 1 FROM public.teachers t
-            WHERE t.id = employee_salary_structures.staff_id AND t.user_id = auth.uid()
+            WHERE t.id::text = employee_salary_structures.staff_id AND t.user_id = auth.uid()
           )
           OR EXISTS (
             SELECT 1 FROM public.employees e
@@ -201,7 +201,7 @@ BEGIN
           public.current_actor_role() IN ('super_admin', 'accountant')
           OR EXISTS (
             SELECT 1 FROM public.teachers t
-            WHERE t.id = payroll_runs.staff_id AND t.user_id = auth.uid()
+            WHERE t.id::text = payroll_runs.staff_id AND t.user_id = auth.uid()
           )
           OR EXISTS (
             SELECT 1 FROM public.employees e

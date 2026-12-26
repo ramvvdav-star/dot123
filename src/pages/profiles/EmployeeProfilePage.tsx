@@ -664,7 +664,7 @@ export const EmployeeProfilePage: React.FC<{ kind: 'teacher' | 'staff' }> = ({ k
                         e.preventDefault();
                         if (!newAssign.class_id || !newAssign.section_id || !newAssign.subject_id) return;
                         await upsertTeacherAssignment({
-                          id: `ta-${Date.now()}`,
+                          id: crypto.randomUUID(),
                           teacher_id: teacher.id,
                           class_id: newAssign.class_id,
                           section_id: newAssign.section_id,

@@ -1,3 +1,5 @@
+import { AdminWebsiteCmsTab } from './admin/AdminWebsiteCmsTab';
+import { schoolRepository } from '../../services/repository';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -64,6 +66,7 @@ import type { PrincipalPermissions, RolePermissionRule } from '../../types/schoo
 
 type SuperAdminTab =
   | 'overview'
+  | 'website_cms'
   | 'analytics'
   | 'school_management'
   | 'user_management'
@@ -192,6 +195,7 @@ export const SuperAdminPortalPage: React.FC = () => {
         { id: 'overview', label: 'Overview', icon: LayoutDashboard },
         { id: 'analytics', label: 'Executive P&L', icon: BarChart3 },
         { id: 'school_management', label: 'School Setup', icon: Building2 },
+        { id: 'website_cms', label: 'Website & Content', icon: Building2 },
       ],
     },
     {
@@ -487,6 +491,7 @@ export const SuperAdminPortalPage: React.FC = () => {
         </div>
       )}
 
+      {activeTab === 'website_cms' && <AdminWebsiteCmsTab sectionView="cms" admissionEnquiries={data.admissionEnquiries} contactEnquiries={data.contactEnquiries} onReloadEnquiries={async()=>{await schoolRepository.fetchAdminEnquiries();}} notify={notify} />}
       {activeTab === 'analytics' && (
         <AnalyticsDashboardModule
           includeFinancePnl={true}

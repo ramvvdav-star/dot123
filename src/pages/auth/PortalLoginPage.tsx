@@ -1,3 +1,4 @@
+import { findDemoLogin } from '../../services/accountProvisioning';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -152,6 +153,7 @@ export const PortalLoginPage: React.FC = () => {
       // Standard sign-in: AUTOMATICALLY detects the user's role — no pre-login role picker
       if (isSupabaseMode) {
         const result = await signInWithSupabase(identifier.trim(), password);
+        if (!result.user && !result.mfaRequired) return;
         if (result.mfaRequired) {
           setStatusMsg(
             'Enter the 6-digit verification code from your authenticator app to finish signing in.'
@@ -180,9 +182,9 @@ export const PortalLoginPage: React.FC = () => {
             'Account not found in Demo directory. Enter a school login ID (e.g. admin, principal, teacher, accountant, parent, student) or open Demo Accounts.'
           );
         }
-        const normalizedEmail = identifier.includes('@')
+        const normalizedEmail = findDemoLogin(identifier)?.email || (identifier.includes('@')
           ? identifier.trim().toLowerCase()
-          : `${matchedRole}.sample@royalinternationalschooldelhi.in`;
+          : `${matchedRole}.sample@royalinternationalschooldelhi.in`);
 
         const hasClaimed = Boolean(claimedCredentials[matchedRole]);
         const loggedIn = hasClaimed
